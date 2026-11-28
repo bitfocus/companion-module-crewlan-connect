@@ -93,6 +93,11 @@ did: they do not turn grey. Drag the preset onto the button again to give it the
 Companion's upgrade scripts cannot add a feedback to a button that is already placed, nor change its
 base style.
 
+**A group's or a direct call's Talk button placed from a preset before 2.2.0 lights for either key,**
+push or latch. Drag the preset onto it again, or set the **Key** of its _Group Talk Active_ or
+_Direct: Talk Active_ feedback: Companion's upgrade scripts do not see a button's actions, so they
+cannot tell which key it is.
+
 **Statuses.** While CrewLAN lets the connection set its entity's status, every status CrewLAN lets
 it set the entity to becomes a ready-made button in the _Status_ preset section, painted in that
 status's own colours and lit while it is the current one: the built-in statuses but Offline, the
@@ -129,7 +134,8 @@ and _Global Talk (latch)_, which talks until it is pressed again. Then the two m
 Mute_, the master mute, which silences every group and every call, and _Input Mute_, the
 microphone. Then, for every group the entity is in, a section of its own, _All_ first — the group
 everybody is in: _‹group›: Talk (push)_, _‹group›: Talk (latch)_ and _‹group›: Mute_, such as _All:
-Talk (push)_. Mute silences that group alone and keeps its level. A mute set for the entity
+Talk (push)_. A Talk button, Global Talk's too, lights up only while its own key holds the talk.
+Mute silences that group alone and keeps its level. A mute set for the entity
 elsewhere, by another of its connections or by a macro, shows on the Mute button at once; one set in
 the entity's own Client shows at the module's next read, within 30 seconds, or the poll interval
 where you set it longer. When the entity joins a group, its buttons appear in Companion's preset
@@ -142,8 +148,8 @@ call:
   (`$(crewlan:intercom_ringing_caller)`) and answers the call. With nobody ringing it is grey, and a
   press sends nothing and logs `Answer: nobody is calling.`
 - _Direct: Talk (push)_ talks in the call while it is held, _Direct: Talk (latch)_ until it is
-  pressed again. Both name the other side (`$(crewlan:intercom_call_partner)`), light up while the
-  call's Talk is on, and are grey while no call is active.
+  pressed again. Both name the other side (`$(crewlan:intercom_call_partner)`), each lights up while
+  its own key holds the call's Talk, and both are grey while no call is active.
 - _Direct: Hang up_ ends the active call, either side's, or cancels the entity's own call while it
   still rings. It is lit green during the call and orange while the entity's own call rings, names
   the other side of either (`$(crewlan:intercom_call_partner)`, empty while somebody rings the

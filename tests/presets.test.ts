@@ -354,6 +354,19 @@ describe('Companion intercom presets', () => {
 		)
 	})
 
+	it("lights a group's and the call's Talk keys by their own key, as Global Talk's", () => {
+		const { presets } = build(presetState({ api: 'v2', intercom: createIntercom([{ id: 'everyone', name: 'All' }]) }))
+		const keyOf = (id: string) =>
+			presets[id]?.type === 'simple'
+				? presets[id].feedbacks.find((feedback) => feedback.feedbackId.endsWith('talk_active'))?.options
+				: undefined
+
+		assert.deepEqual(keyOf('group_everyone_talk_push'), { groupId: 'everyone', talkKey: 'push' })
+		assert.deepEqual(keyOf('group_everyone_talk_latch'), { groupId: 'everyone', talkKey: 'latch' })
+		assert.deepEqual(keyOf('call_talk_push'), { talkKey: 'push' })
+		assert.deepEqual(keyOf('call_talk_latch'), { talkKey: 'latch' })
+	})
+
 	it('ignores an intercom state while the connection speaks v1', () => {
 		const { presets } = build(presetState({ api: 'v1', intercom: createIntercom([{ id: 'everyone', name: 'All' }]) }))
 

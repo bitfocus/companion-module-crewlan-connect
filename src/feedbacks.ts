@@ -1,4 +1,4 @@
-import { combineRgb } from '@companion-module/base'
+import { combineRgb, type CompanionInputFieldDropdown } from '@companion-module/base'
 import { groupOption, indicatorOption } from './actions.js'
 import { wireRequests } from './api-v2.js'
 import { macroIdRegex, statusIdRegex } from './config.js'
@@ -24,14 +24,14 @@ export type FeedbacksSchema = {
 	connection_ready: { type: 'boolean'; options: Record<string, never> }
 	input_muted: { type: 'boolean'; options: Record<string, never> }
 	group_talk_available: { type: 'boolean'; options: { groupId: string } }
-	group_talk_active: { type: 'boolean'; options: { groupId: string } }
+	group_talk_active: { type: 'boolean'; options: { groupId: string; talkKey: TalkKeyFilter } }
 	group_muted: { type: 'boolean'; options: { groupId: string } }
 	call_ringing: { type: 'boolean'; options: Record<string, never> }
 	call_calling: { type: 'boolean'; options: Record<string, never> }
 	call_active: { type: 'boolean'; options: Record<string, never> }
 	answer_available: { type: 'boolean'; options: Record<string, never> }
 	call_talk_available: { type: 'boolean'; options: Record<string, never> }
-	call_talk_active: { type: 'boolean'; options: Record<string, never> }
+	call_talk_active: { type: 'boolean'; options: { talkKey: TalkKeyFilter } }
 	group_member: { type: 'boolean'; options: { groupId: string } }
 	indicator_status_is: { type: 'boolean'; options: { indicatorId: string; statusId: string } }
 	indicator_ready: { type: 'boolean'; options: { indicatorId: string; statusId: string } }
@@ -62,6 +62,27 @@ export function isConnectionReady(self: ModuleInstance, controlId?: string): boo
 	const state = self.getCrewLanState()
 
 	return state.connected && state.ownerPresent && self.isControlOffered(controlId)
+}
+
+type TalkKeyFilter = 'any' | 'push' | 'latch'
+
+/** Which key lights a group's or the call's Talk button, as Global Talk has a feedback for each. */
+const talkKeyOption: CompanionInputFieldDropdown<'talkKey', TalkKeyFilter> = {
+	id: 'talkKey',
+	type: 'dropdown',
+	label: 'Key',
+	default: 'any',
+	choices: [
+		{ id: 'any', label: 'Push or latch' },
+		{ id: 'push', label: 'Push' },
+		{ id: 'latch', label: 'Latch' },
+	],
+	disableAutoExpression: true,
+}
+
+/** Held, by the key the option names; a button placed before the option existed has none and takes either. */
+function heldBy(held: boolean, talkKey: 'push' | 'latch' | null, wanted: unknown): boolean {
+	return held && (wanted === 'push' || wanted === 'latch' ? talkKey === wanted : true)
 }
 
 function intercomGroup(self: ModuleInstance, groupId: string | undefined) {
@@ -324,11 +345,16 @@ export function UpdateFeedbacks(self: ModuleInstance): void {
 		},
 		group_talk_active: {
 			name: 'Group Talk Active',
-			description: "True while the participant's talk key for the group is held, push or latch. Needs /api/v2.",
+			description:
+				"True while the participant's talk key for the group is held by the selected key: push, latch, or either. Needs /api/v2.",
 			type: 'boolean',
 			defaultStyle: { bgcolor: combineRgb(15, 207, 41), color: combineRgb(0, 0, 0) },
-			options: [groupOption(self)],
-			callback: (feedback) => intercomGroup(self, feedback.options.groupId)?.talkHeld === true,
+			options: [groupOption(self), talkKeyOption],
+			callback: (feedback) => {
+				const group = intercomGroup(self, feedback.options.groupId)
+
+				return heldBy(group?.talkHeld === true, group?.talkKey ?? null, feedback.options.talkKey)
+			},
 		},
 		group_muted: {
 			name: 'Group Muted',
@@ -384,11 +410,16 @@ export function UpdateFeedbacks(self: ModuleInstance): void {
 		},
 		call_talk_active: {
 			name: 'Direct: Talk Active',
-			description: "True while the participant's talk key for the direct call is held, push or latch. Needs /api/v2.",
+			description:
+				"True while the participant's talk key for the direct call is held by the selected key: push, latch, or either. Needs /api/v2.",
 			type: 'boolean',
 			defaultStyle: { bgcolor: combineRgb(15, 207, 41), color: combineRgb(0, 0, 0) },
-			options: [],
-			callback: () => self.getCrewLanState().intercom?.callTalkHeld === true,
+			options: [talkKeyOption],
+			callback: (feedback) => {
+				const intercom = self.getCrewLanState().intercom
+
+				return heldBy(intercom?.callTalkHeld === true, intercom?.callTalkKey ?? null, feedback.options.talkKey)
+			},
 		},
 		group_member: {
 			name: 'Group Member',

@@ -278,7 +278,7 @@ export function UpdatePresets(self: ModuleInstance): void {
 				states: [
 					{
 						feedbackId: 'group_talk_active',
-						options: { groupId },
+						options: { groupId, talkKey: 'push' },
 						style: keyStyle(`${group.name}\nTalk Push`, 0x000000, talkActiveColor),
 					},
 				],
@@ -297,7 +297,7 @@ export function UpdatePresets(self: ModuleInstance): void {
 				states: [
 					{
 						feedbackId: 'group_talk_active',
-						options: { groupId },
+						options: { groupId, talkKey: 'latch' },
 						style: keyStyle(`${group.name}\nTalk Latch`, 0x000000, talkActiveColor),
 					},
 				],
@@ -348,7 +348,11 @@ export function UpdatePresets(self: ModuleInstance): void {
 			style: callTalkPushStyle,
 			ready: { feedbackId: 'call_talk_available', options: {}, style: callTalkPushStyle },
 			states: [
-				{ feedbackId: 'call_talk_active', options: {}, style: keyStyle(callTalkPushText, 0x000000, talkActiveColor) },
+				{
+					feedbackId: 'call_talk_active',
+					options: { talkKey: 'push' },
+					style: keyStyle(callTalkPushText, 0x000000, talkActiveColor),
+				},
 			],
 			steps: [
 				{
@@ -365,7 +369,11 @@ export function UpdatePresets(self: ModuleInstance): void {
 			style: callTalkLatchStyle,
 			ready: { feedbackId: 'call_talk_available', options: {}, style: callTalkLatchStyle },
 			states: [
-				{ feedbackId: 'call_talk_active', options: {}, style: keyStyle(callTalkLatchText, 0x000000, talkActiveColor) },
+				{
+					feedbackId: 'call_talk_active',
+					options: { talkKey: 'latch' },
+					style: keyStyle(callTalkLatchText, 0x000000, talkActiveColor),
+				},
 			],
 			steps: [{ down: [{ actionId: 'call_talk_latch', options: { mode: 'toggle' } }], up: [] }],
 		})

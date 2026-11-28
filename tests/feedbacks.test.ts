@@ -124,6 +124,11 @@ describe('Companion intercom feedbacks', () => {
 	it('reads a group talk key and mute from the group the option names', () => {
 		assert.equal(value(createState(), 'group_talk_active', { groupId: crewGroupId }), true)
 		assert.equal(value(createState(), 'group_talk_active', { groupId: 'everyone' }), false)
+		// Crew is held by latch: its latch key and an either key light, its push key does not.
+		assert.equal(value(createState(), 'group_talk_active', { groupId: crewGroupId, talkKey: 'latch' }), true)
+		assert.equal(value(createState(), 'group_talk_active', { groupId: crewGroupId, talkKey: 'any' }), true)
+		assert.equal(value(createState(), 'group_talk_active', { groupId: crewGroupId, talkKey: 'push' }), false)
+		assert.equal(value(createState(), 'group_talk_active', { groupId: 'everyone', talkKey: 'any' }), false)
 		assert.equal(value(createState(), 'group_muted', { groupId: crewGroupId }), true)
 		assert.equal(value(createState(), 'group_muted', { groupId: 'everyone' }), false)
 	})
@@ -174,6 +179,15 @@ describe('Companion intercom feedbacks', () => {
 				'call_talk_active',
 			),
 			true,
+		)
+
+		const heldByPush = createState({ intercom: createIntercom({ ...inCall, callTalkHeld: true, callTalkKey: 'push' }) })
+		assert.equal(value(heldByPush, 'call_talk_active', { talkKey: 'push' }), true)
+		assert.equal(value(heldByPush, 'call_talk_active', { talkKey: 'latch' }), false)
+		assert.equal(value(heldByPush, 'call_talk_active', { talkKey: 'any' }), true)
+		assert.equal(
+			value(createState({ intercom: createIntercom(inCall) }), 'call_talk_active', { talkKey: 'any' }),
+			false,
 		)
 		assert.equal(
 			value(createState({ intercom: createIntercom({ ...inCall, audioConnected: false }) }), 'call_talk_available'),

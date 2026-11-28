@@ -34,7 +34,8 @@ const offline: PublicStatusDto = {
 /**
  * A connection with every state lit: the status chosen, the macro running, every mute on, somebody
  * ringing and a call active with its Talk held — the last two at once, which CrewLAN never reports,
- * so that every Direct key is lit.
+ * so that every Direct key but one is lit. Each talk is held by one key, so its other key stays dark:
+ * Global Talk and All by push, Crew and the call by latch.
  */
 function litState(api: CrewLanApiVersion): CrewLanState {
 	return {
@@ -289,12 +290,35 @@ describe('the final look over v2 in the intercom', () => {
 
 		state.intercom.callTalkHeld = true
 		state.intercom.callTalkKey = 'push'
-		assert.deepEqual(direct(), ['grey', 0x0fcf29, 0x0fcf29, 0x0fcf29])
+		assert.deepEqual(direct(), ['grey', 0x0fcf29, 0x3a7542, 0x0fcf29])
+
+		state.intercom.callTalkKey = 'latch'
+		assert.deepEqual(direct(), ['grey', 0x3a7542, 0x0fcf29, 0x0fcf29])
 
 		state.intercom.call = null
 		state.intercom.callTalkHeld = false
 		state.intercom.callTalkKey = null
 		assert.deepEqual(direct(), ['grey', 'grey', 'grey', 0x4a4a4a])
+	})
+
+	it("lights only the Talk key that holds a group's talk, as Global Talk's", () => {
+		const state = litState('v2')
+		const built = harness(state)
+		const talkKeys = () => {
+			const final = looks(built)
+
+			return [
+				'talk_push',
+				'talk_latch_toggle',
+				'group_everyone_talk_push',
+				'group_everyone_talk_latch',
+				`group_${crewGroupId}_talk_push`,
+				`group_${crewGroupId}_talk_latch`,
+			].map((id) => final[id]?.bgcolor)
+		}
+
+		// Global Talk and All held by push, Crew by latch.
+		assert.deepEqual(talkKeys(), [0x0fcf29, 0x3a7542, 0x0fcf29, 0x3a7542, 0x3a7542, 0x0fcf29])
 	})
 
 	it('greys the talk keys and Answer without an audio connection', () => {
