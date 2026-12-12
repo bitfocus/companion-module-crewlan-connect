@@ -94,8 +94,8 @@ Companion's upgrade scripts cannot add a feedback to a button that is already pl
 base style.
 
 **A group's or a direct call's Talk button placed from a preset before 2.2.0 lights for either key,**
-push or latch. Drag the preset onto it again, or set the **Key** of its _Group Talk Active_ or
-_Direct: Talk Active_ feedback: Companion's upgrade scripts do not see a button's actions, so they
+push or latch. Drag the preset onto it again, or set the _Key_ of its **Group Talk Active** or
+**Direct: Talk Active** feedback: Companion's upgrade scripts do not see a button's actions, so they
 cannot tell which key it is.
 
 **Statuses.** While CrewLAN lets the connection set its entity's status, every status CrewLAN lets
@@ -123,11 +123,40 @@ while it runs, and pressing it starts the macro. Over `/api/v2` every such macro
 in _Macro Run/Stop Buttons_, which works like a macro's tile in CrewLAN: at rest it looks like the
 macro's button and a press starts the macro; while the macro runs it is lit and reads Stop above the
 macro's name, and a press stops the run, whoever started it. A button of your own does the same once
-_Stop while it runs_ is ticked in its _Run Macro_ action; its look stays as you set it. Over
-`/api/v2` every such macro also gets a button in _Macro Stop Buttons_, which reads Stop above the macro's name and is lit
-while the macro runs; pressing it stops the run, whoever started it. There is no pause, and Companion shows no progress
-or step count. Names, colours, the running state and the set of macros
-all update live. A CrewLAN without macro support simply offers no macro buttons.
+_Stop while it runs_ is ticked in its _Run Macro_ action; its look stays as you set it. A button in
+_Macro Stop Buttons_ reads Stop above the macro's name, is lit while the macro runs and stops the
+run, whoever started it. There is no pause, and Companion shows no progress or step count. Names,
+colours, the running state and the set of macros all update live. A connection acting as the
+Workspace receives the public macros' events with _Connect_, so its _Run Macro_ buttons follow their
+state. A CrewLAN without macro support simply offers no macro buttons.
+
+**Presenter.** Where CrewLAN offers it, every display gets a section of its own in the presets, and
+the module is a remote for it. _Next layout and Show_ holds _Previous_ and _Next_, which move the
+layout chosen as next through the display's layouts and Black and read its name, _Show_, bright
+while the next layout differs from the live one, and _Black_; _Live layout_ reads the live
+layout's name; _Layouts_ has one button for every layout of the display that loads it as the next
+layout, blue while it is the next one and red while it is live. Beneath them every layout of the
+display has its controls: a text's _Show_ and _Clear_ (type the text in the action), a countdown's
+_Start/Stop_ with the time left on it, _−1 min_, _+1 min_, _Set_ (a duration, or a time of day in
+this computer's time zone, as options of the action) and _Reset_, a switch, one button for every
+prepared note and _Clear all_, and one button for every image of Presenter's images, wherever it
+sits, and _None_. A text's prepared lines have no button; use the _Presenter: Show Prepared Line_
+and _Presenter: Step Prepared Line_ actions. The _Presenter:_ actions cover everything CrewLAN offers
+a connection; the display, layout, field, image and style are chosen from lists.
+
+**Control.** A connection acting for a participant needs that participant to control a display
+before its buttons work, as in CrewLAN's Control View. The display's _Control_ button reads _Free_,
+_You_ or the name of whoever controls it: a press takes control of a free display and releases one
+you control; on another's it blinks _Take from Ben?_ for 3 seconds, and a second press within them
+takes control over, naming the one it asked about, so a display somebody else took meanwhile is
+never taken from them unasked. Every other button of a display is dimmed while the participant does
+not control it. A connection that acts for nobody, a free connection or one for a status indicator,
+has no _Control_ button, its buttons are never dimmed and each press is answered by CrewLAN as it is.
+The variables _live_, _preview_, _operator_ and _control_ of every display and the time left of each
+countdown (`mm:ss`) show it on any button, and the feedbacks **Display: Layout Is Live**, **Layout Is
+Next**, **Controlled By Me**, **Switch Is On** and **Countdown Is Running** light them. A CrewLAN
+that does not offer Presenter, an older one or Basic, has none of these buttons; a button CrewLAN
+offers in part is made for what it offers.
 
 **Intercom.** The _Intercom_ section starts with _Global Talk (push)_, which talks while it is held,
 and _Global Talk (latch)_, which talks until it is pressed again. Then the two mutes: _Output

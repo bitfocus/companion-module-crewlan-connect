@@ -11,6 +11,8 @@ import type {
 	IntegrationMacroView,
 	IntegrationOffer,
 	IntegrationSnapshot,
+	PresenterDisplay,
+	PresenterLayout,
 	IntegrationStatusView,
 	PublicAlertTriggeredEventData,
 	PublicMacroDto,
@@ -257,6 +259,74 @@ export function isIntegrationMacroView(value: unknown): value is IntegrationMacr
 	)
 }
 
+function isPresenterHold(value: unknown): value is { entityId: string; since: string } {
+	return isRecord(value) && isString(value.entityId) && isString(value.since)
+}
+
+export function isPresenterDisplay(value: unknown): value is PresenterDisplay {
+	return (
+		isRecord(value) &&
+		isString(value.id) &&
+		isString(value.name) &&
+		isArrayOf(value.layouts, isString) &&
+		isNullableString(value.shown) &&
+		(value.preview === null || (isRecord(value.preview) && isNullableString(value.preview.layoutId))) &&
+		(value.operator === null || isPresenterHold(value.operator)) &&
+		(value.fields === undefined || isRecord(value.fields))
+	)
+}
+
+export function isPresenterLayout(value: unknown): value is PresenterLayout {
+	return (
+		isRecord(value) &&
+		isString(value.id) &&
+		isString(value.name) &&
+		(value.fields === undefined ||
+			isArrayOf(
+				value.fields,
+				(field): field is { name: string; kind: string } =>
+					isRecord(field) && isString(field.name) && isString(field.kind),
+			))
+	)
+}
+
+/** `presenter.query.listLayouts`: `{"layouts": [...]}` beside the layout groups the module does not read. */
+export function isPresenterLayoutList(value: unknown): value is { layouts: PresenterLayout[] } {
+	return isRecord(value) && isArrayOf(value.layouts, isPresenterLayout)
+}
+
+/** `presenter.query.listDisplays`: `{"displays": [...]}` beside the limits the module does not read. */
+export function isPresenterDisplayList(value: unknown): value is { displays: PresenterDisplay[] } {
+	return isRecord(value) && isArrayOf(value.displays, isPresenterDisplay)
+}
+
+/** The answer of `getDisplay` and of every operating act: `{"display"}`, and `{"display", "moved"}` for a step. */
+export function isPresenterDisplayAnswer(value: unknown): value is { display: PresenterDisplay } {
+	return isRecord(value) && isPresenterDisplay(value.display)
+}
+
+/** `files.query.listFolder`: the folders and files of one place, each list only where the place has it. */
+export function isFolderListing(value: unknown): value is {
+	folders?: Array<{ folderId: string; name: string }>
+	files?: Array<{ fileId: string; name: string }>
+} {
+	return (
+		isRecord(value) &&
+		(value.folders === undefined ||
+			isArrayOf(
+				value.folders,
+				(entry): entry is { folderId: string; name: string } =>
+					isRecord(entry) && isString(entry.folderId) && isString(entry.name),
+			)) &&
+		(value.files === undefined ||
+			isArrayOf(
+				value.files,
+				(entry): entry is { fileId: string; name: string } =>
+					isRecord(entry) && isString(entry.fileId) && isString(entry.name),
+			))
+	)
+}
+
 export function isIntegrationSnapshot(value: unknown): value is IntegrationSnapshot {
 	return (
 		isRecord(value) &&
@@ -277,7 +347,10 @@ export function isIntegrationSnapshot(value: unknown): value is IntegrationSnaps
 		isArrayOf(value.statuses.statuses, isIntegrationStatusView) &&
 		isArrayOf(value.statuses.entities, isIntegrationEntityStatusView) &&
 		(value.statuses.indicators === undefined || isArrayOf(value.statuses.indicators, isIntegrationIndicatorView)) &&
-		isArrayOf(value.macros, isIntegrationMacroView)
+		isArrayOf(value.macros, isIntegrationMacroView) &&
+		// A Core that predates Presenter's remote sends neither.
+		(value.displays === undefined || isArrayOf(value.displays, isPresenterDisplay)) &&
+		(value.layouts === undefined || isArrayOf(value.layouts, isPresenterLayout))
 	)
 }
 

@@ -1,9 +1,18 @@
 import { combineRgb, type CompanionInputFieldDropdown } from '@companion-module/base'
-import { groupOption, indicatorOption } from './actions.js'
+import { displayOption, fieldOption, groupOption, indicatorOption, layoutOption } from './actions.js'
 import { wireRequests } from './api-v2.js'
 import { macroIdRegex, statusIdRegex } from './config.js'
 import type ModuleInstance from './main.js'
-import type { CrewLanState } from './types.js'
+import {
+	countdownAt,
+	imageShown,
+	lacksControl,
+	holderOf,
+	previewDiffers,
+	previewLayoutId,
+	switchOn,
+} from './presenter.js'
+import type { CrewLanState, PresenterDisplay } from './types.js'
 import { getCompanionMacroStyle, getCompanionStatusStyle } from './button-style.js'
 
 export type FeedbacksSchema = {
@@ -35,6 +44,24 @@ export type FeedbacksSchema = {
 	group_member: { type: 'boolean'; options: { groupId: string } }
 	indicator_status_is: { type: 'boolean'; options: { indicatorId: string; statusId: string } }
 	indicator_ready: { type: 'boolean'; options: { indicatorId: string; statusId: string } }
+	display_live: { type: 'boolean'; options: { displayId: string; layoutId: string } }
+	display_preview: { type: 'boolean'; options: { displayId: string; layoutId: string } }
+	display_preview_differs: { type: 'boolean'; options: { displayId: string } }
+	display_controlled_by_me: { type: 'boolean'; options: { displayId: string } }
+	display_take_over_asked: { type: 'boolean'; options: { displayId: string } }
+	display_operable: { type: 'boolean'; options: { displayId: string } }
+	display_switch_on: { type: 'boolean'; options: { displayId: string; field: string } }
+	display_countdown_running: { type: 'boolean'; options: { displayId: string; field: string } }
+	display_image_shown: { type: 'boolean'; options: { displayId: string; field: string; fileId: string } }
+}
+
+function displayOf(self: ModuleInstance, displayId: unknown): PresenterDisplay | undefined {
+	return self.getCrewLanState().presenter?.displays.find((display) => display.id === displayId)
+}
+
+/** A layout option's value as a layout id: `black` and none are black, null. */
+function layoutIdOf(value: unknown): string | null {
+	return typeof value === 'string' && value !== 'black' && value !== '' ? value : null
 }
 
 function isCurrentStatus(self: ModuleInstance, statusId: string): boolean {
@@ -114,7 +141,130 @@ function indicatorStatusOption(self: ModuleInstance) {
 }
 
 export function UpdateFeedbacks(self: ModuleInstance): void {
+	const blue = { bgcolor: combineRgb(41, 121, 255), color: combineRgb(255, 255, 255) }
+	const red = { bgcolor: combineRgb(207, 41, 41), color: combineRgb(255, 255, 255) }
+	const green = { bgcolor: combineRgb(48, 167, 91), color: combineRgb(255, 255, 255) }
+
 	self.setFeedbackDefinitions({
+		display_live: {
+			name: 'Display: Layout Is Live',
+			description: 'True while the layout, or black, is what the display shows. Needs /api/v2.',
+			type: 'boolean',
+			defaultStyle: red,
+			options: [displayOption(self), layoutOption(self, true)],
+			callback: (feedback) =>
+				displayOf(self, feedback.options.displayId)?.shown === layoutIdOf(feedback.options.layoutId),
+		},
+		display_preview: {
+			name: 'Display: Layout Is Next',
+			description: 'True while the layout, or black, is the one chosen as next. Needs /api/v2.',
+			type: 'boolean',
+			defaultStyle: blue,
+			options: [displayOption(self), layoutOption(self, true)],
+			callback: (feedback) => {
+				const display = displayOf(self, feedback.options.displayId)
+
+				return display !== undefined && previewLayoutId(display) === layoutIdOf(feedback.options.layoutId)
+			},
+		},
+		display_preview_differs: {
+			name: 'Display: Next Differs From Live',
+			description:
+				'True while the layout chosen as next is not the one the display shows, so Show would change it. Needs /api/v2.',
+			type: 'boolean',
+			defaultStyle: blue,
+			options: [displayOption(self)],
+			callback: (feedback) => {
+				const display = displayOf(self, feedback.options.displayId)
+
+				return display !== undefined && previewDiffers(display)
+			},
+		},
+		display_controlled_by_me: {
+			name: 'Display: Controlled By Me',
+			description: 'True while the participant this connection acts for controls the display. Needs /api/v2.',
+			type: 'boolean',
+			defaultStyle: green,
+			options: [displayOption(self)],
+			callback: (feedback) => {
+				const display = displayOf(self, feedback.options.displayId)
+
+				return display !== undefined && holderOf(display, self.getCrewLanState().entityId) === 'me'
+			},
+		},
+		display_take_over_asked: {
+			name: 'Display: Take-over Asked',
+			description: 'Blinks while the control key asks whether to take the display from another. Needs /api/v2.',
+			type: 'boolean',
+			defaultStyle: { bgcolor: combineRgb(255, 152, 0), color: combineRgb(0, 0, 0) },
+			options: [displayOption(self)],
+			callback: (feedback) =>
+				self.getTakeOverAsked(String(feedback.options.displayId ?? '')) !== null && self.isBlinkOn(),
+		},
+		display_operable: {
+			name: 'Display: Operable By This Connection',
+			description:
+				'False while the participant this connection acts for does not control the display, so its keys dim; a connection with no participant behind it is always operable. Needs /api/v2.',
+			type: 'boolean',
+			defaultStyle: green,
+			options: [displayOption(self)],
+			callback: (feedback) => {
+				const display = displayOf(self, feedback.options.displayId)
+
+				return display !== undefined && !lacksControl(self.getCrewLanState(), display)
+			},
+		},
+		display_switch_on: {
+			name: 'Display: Switch Is On',
+			description: 'True while the switch field is on. Needs /api/v2.',
+			type: 'boolean',
+			defaultStyle: green,
+			options: [displayOption(self), fieldOption(self, 'switch')],
+			callback: (feedback) => {
+				const display = displayOf(self, feedback.options.displayId)
+
+				return display !== undefined && switchOn(display, String(feedback.options.field ?? ''))
+			},
+		},
+		display_countdown_running: {
+			name: 'Display: Countdown Is Running',
+			description: 'True while the countdown field runs. Needs /api/v2.',
+			type: 'boolean',
+			defaultStyle: green,
+			options: [displayOption(self), fieldOption(self, 'countdown')],
+			callback: (feedback) => {
+				const display = displayOf(self, feedback.options.displayId)
+
+				return display !== undefined && countdownAt(display, String(feedback.options.field ?? ''), Date.now()).running
+			},
+		},
+		display_image_shown: {
+			name: 'Display: Image Is Shown',
+			description: 'True while the image field shows the image, or none. Needs /api/v2.',
+			type: 'boolean',
+			defaultStyle: green,
+			options: [
+				displayOption(self),
+				fieldOption(self, 'image'),
+				{
+					id: 'fileId',
+					type: 'dropdown',
+					label: 'Image',
+					default: '',
+					choices: [
+						{ id: '', label: 'None' },
+						...(self.getCrewLanState().presenter?.images ?? []).map((image) => ({ id: image.id, label: image.name })),
+					],
+					allowCustom: true,
+				},
+			],
+			callback: (feedback) => {
+				const display = displayOf(self, feedback.options.displayId)
+				const wanted = String(feedback.options.fileId ?? '')
+
+				return display !== undefined && (imageShown(display, String(feedback.options.field ?? '')) ?? '') === wanted
+			},
+		},
 		connection_ok: {
 			name: 'Connection OK',
 			description: 'True while the module is connected to CrewLAN and the entity snapshot is loaded.',

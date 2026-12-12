@@ -73,6 +73,8 @@ function litState(api: CrewLanApiVersion): CrewLanState {
 		targetKind: null,
 		requests: null,
 		indicators: [],
+		presenter: null,
+		participants: {},
 		intercom:
 			api === 'v1'
 				? null

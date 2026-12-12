@@ -6,11 +6,19 @@ import type {
 import { wireRequests } from './api-v2.js'
 import { macroIdRegex, statusIdRegex } from './config.js'
 import type ModuleInstance from './main.js'
+import {
+	countdownSetRequest,
+	presenterActs,
+	presenterRequests,
+	type PresenterActId,
+	type PresenterActSpec,
+	type PresenterOptions,
+} from './presenter.js'
 
 type MuteMode = 'toggle' | 'on' | 'off'
 type LatchMode = 'toggle' | 'on' | 'off'
 
-export type ActionsSchema = {
+type CoreActionsSchema = {
 	set_status: {
 		options: {
 			statusId: string
@@ -102,6 +110,23 @@ export type ActionsSchema = {
 	}
 }
 
+type PresenterActionsSchema = Record<PresenterActId, { options: PresenterOptions }> & {
+	presenter_control: { options: { displayId: string } }
+	presenter_countdown_toggle: { options: { displayId: string; layoutId: string; field: string } }
+}
+
+export type ActionsSchema = CoreActionsSchema & PresenterActionsSchema
+
+/** The requests each Presenter action sends: its own, and the pair of a key that does either. */
+const presenterActionRequests: Readonly<Record<keyof PresenterActionsSchema, readonly string[]>> = {
+	...(Object.fromEntries(Object.entries(presenterActs).map(([id, spec]) => [id, [spec.wireId]])) as unknown as Record<
+		PresenterActId,
+		readonly string[]
+	>),
+	presenter_control: [presenterRequests.beginOperating, presenterRequests.endOperating],
+	presenter_countdown_toggle: [presenterRequests.startCountdown, presenterRequests.stopCountdown],
+}
+
 /**
  * The `/api/v2` request each action sends. A button holding an action whose request the
  * connection's offer does not hold now reads not ready, so its readiness feedback greys it; the
@@ -129,6 +154,7 @@ export const actionRequests: Readonly<Record<keyof ActionsSchema, readonly strin
 	call_talk_latch: [wireRequests.setControls],
 	call_hang_up: [wireRequests.setControls],
 	set_indicator_status: [wireRequests.setIndicatorStatus],
+	...presenterActionRequests,
 }
 
 /** Regex string (Companion format) for a typed status indicator id: `ind-` and 32 hex digits. */
@@ -166,6 +192,11 @@ export function placedRequests(
 		return [...actionRequests.run_macro, wireRequests.stopMacro]
 	}
 
+	// A countdown set to a time of day runs it down to it.
+	if (actionId === 'presenter_set_countdown' && options.mode === 'time') {
+		return [presenterRequests.runCountdownTo]
+	}
+
 	return actionRequests[actionId]
 }
 
@@ -183,7 +214,8 @@ function reportPlacement(
 
 		if (definition) {
 			// Only *Run Macro*'s requests follow an option; re-subscribing overwrites the entry it noted.
-			definition.optionsToMonitorForSubscribe = actionId === 'run_macro' ? ['stopWhileRunning'] : []
+			definition.optionsToMonitorForSubscribe =
+				actionId === 'run_macro' ? ['stopWhileRunning'] : actionId === 'presenter_set_countdown' ? ['mode'] : []
 			definition.skipUnsubscribeOnOptionsChange = true
 			definition.subscribe = (action: CompanionActionInfo) =>
 				self.notePlacedAction(action.controlId, action.id, placedRequests(actionId, action.options))
@@ -233,6 +265,178 @@ export function groupOption(self: ModuleInstance): CompanionInputFieldDropdown<'
 	}
 }
 
+/** Regex string (Companion format) for a typed display id: `dsp-` and 32 hex digits. */
+export const displayIdRegex = '/^dsp-[0-9a-f]{32}$/'
+
+/** The display picker of the Presenter actions and feedbacks. A typed id is accepted, so a button survives a list not yet loaded. */
+export function displayOption(self: ModuleInstance): CompanionInputFieldDropdown<'displayId', string> {
+	const choices = (self.getCrewLanState().presenter?.displays ?? []).map((display) => ({
+		id: display.id,
+		label: display.name,
+	}))
+
+	return {
+		id: 'displayId',
+		type: 'dropdown',
+		label: 'Display',
+		default: choices[0]?.id ?? '',
+		choices: choices.length > 0 ? choices : [{ id: '', label: '\u2014 no display this connection sees \u2014' }],
+		allowCustom: true,
+		regex: displayIdRegex,
+		tooltip: 'Pick a Presenter display, or type its id to configure the button before the connection is up.',
+		description: 'Display ids can be typed, so buttons can be built before the connection is up.',
+	}
+}
+
+/**
+ * The layout picker. Where an act writes a field, the first choice leaves the layout out, so the
+ * Core takes the live layout if it has the field, else the next one; `black` is the choice of the
+ * acts that show or choose a layout.
+ */
+export function layoutOption(self: ModuleInstance, black: boolean): CompanionInputFieldDropdown<'layoutId', string> {
+	const layouts = (self.getCrewLanState().presenter?.layouts ?? []).map((layout) => ({
+		id: layout.id,
+		label: layout.name,
+	}))
+	const first = black ? { id: 'black', label: 'Black' } : { id: '', label: 'The live layout, else the next one' }
+
+	return {
+		id: 'layoutId',
+		type: 'dropdown',
+		label: 'Layout',
+		default: first.id,
+		choices: [first, ...layouts],
+		allowCustom: true,
+		tooltip: 'Pick a layout, or type its id.',
+	}
+}
+
+/** The field picker of a kind: the fields of every layout that has one, each name once. A typed name is accepted. */
+export function fieldOption(self: ModuleInstance, kind: string): CompanionInputFieldDropdown<'field', string> {
+	const names = new Set<string>()
+
+	for (const layout of self.getCrewLanState().presenter?.layouts ?? []) {
+		for (const field of layout.fields ?? []) {
+			if (kind === 'any' || field.kind === kind) {
+				names.add(field.name)
+			}
+		}
+	}
+
+	const choices = [...names].map((name) => ({ id: name, label: name }))
+
+	return {
+		id: 'field',
+		type: 'dropdown',
+		label: 'Field',
+		default: choices[0]?.id ?? '',
+		choices: choices.length > 0 ? choices : [{ id: '', label: '\u2014 no field of this kind \u2014' }],
+		allowCustom: true,
+		tooltip: 'Pick a field of a layout, or type its name.',
+	}
+}
+
+function imageOption(self: ModuleInstance): CompanionInputFieldDropdown<'fileId', string> {
+	const images = (self.getCrewLanState().presenter?.images ?? []).map((image) => ({ id: image.id, label: image.name }))
+
+	return {
+		id: 'fileId',
+		type: 'dropdown',
+		label: 'Image',
+		default: '',
+		choices: [{ id: '', label: 'None' }, ...images],
+		allowCustom: true,
+		tooltip: "Pick an image of Presenter's images, or None.",
+	}
+}
+
+/** The request a Presenter action sends for its options: the wire id and the whole body. */
+export function presenterRequestOf(
+	id: PresenterActId,
+	options: PresenterOptions,
+	now: number = Date.now(),
+): { wireId: string; body: Record<string, unknown> } {
+	const spec: PresenterActSpec = presenterActs[id]
+	const displayId = String(options.displayId ?? '')
+	const layoutId = String(options.layoutId ?? '')
+	const field = String(options.field ?? '')
+	const set = id === 'presenter_set_countdown' ? countdownSetRequest(options, now) : null
+	const own = set?.body ?? spec.body?.(options, now) ?? {}
+	const layout =
+		spec.layout === undefined
+			? layoutId.length > 0
+				? { layoutId }
+				: {}
+			: { layoutId: layoutId === 'black' || layoutId === '' ? null : layoutId }
+
+	return {
+		wireId: set?.wireId ?? spec.wireId,
+		body: {
+			displayId,
+			...(spec.layout === undefined && spec.fieldKind === undefined ? {} : layout),
+			...(spec.fieldKind === undefined ? {} : { field }),
+			...own,
+		},
+	}
+}
+
+function presenterActionDefinitions(self: ModuleInstance): Record<string, unknown> {
+	const definitions: Record<string, unknown> = {}
+
+	for (const id of Object.keys(presenterActs) as PresenterActId[]) {
+		const spec: PresenterActSpec = presenterActs[id]
+
+		definitions[id] = {
+			name: spec.name,
+			description: `${spec.description} Needs a Workspace serving /api/v2 that offers Presenter.`,
+			options: [
+				displayOption(self),
+				...(spec.layout === undefined && spec.fieldKind === undefined
+					? []
+					: [layoutOption(self, spec.layout !== undefined)]),
+				...(spec.fieldKind === undefined ? [] : [fieldOption(self, spec.fieldKind)]),
+				...(id === 'presenter_show_image' ? [imageOption(self)] : []),
+				...(spec.extra ?? []),
+			],
+			callback: async (event: { options: PresenterOptions }) => {
+				await self.runCrewLanAction(spec.name, async () => {
+					const { wireId, body } = presenterRequestOf(id, event.options)
+
+					await self.presenterAct(wireId, body, spec.name)
+				})
+			},
+		}
+	}
+
+	definitions.presenter_control = {
+		name: 'Presenter: Control Display',
+		description:
+			'Takes control of a display where nobody holds it, releases it where you hold it, and where another holds it asks *Take from \u2026?* and takes over on a second press within 3 seconds. Needs a connection acting for a participant.',
+		options: [displayOption(self)],
+		callback: async (event: { options: { displayId?: string } }) => {
+			await self.runCrewLanAction('Presenter: Control Display', async () => {
+				await self.pressControl(String(event.options.displayId ?? ''))
+			})
+		},
+	}
+	definitions.presenter_countdown_toggle = {
+		name: 'Presenter: Start/Stop Countdown',
+		description: 'Stops a countdown while it runs and starts it otherwise.',
+		options: [displayOption(self), layoutOption(self, false), fieldOption(self, 'countdown')],
+		callback: async (event: { options: { displayId?: string; layoutId?: string; field?: string } }) => {
+			await self.runCrewLanAction('Presenter: Start/Stop Countdown', async () => {
+				await self.toggleCountdown(
+					String(event.options.displayId ?? ''),
+					String(event.options.layoutId ?? ''),
+					String(event.options.field ?? ''),
+				)
+			})
+		},
+	}
+
+	return definitions
+}
+
 function asMuteMode(value: unknown): MuteMode {
 	return value === 'on' || value === 'off' || value === 'toggle' ? value : 'toggle'
 }
@@ -242,7 +446,7 @@ function asLatchMode(value: unknown): LatchMode {
 }
 
 export function UpdateActions(self: ModuleInstance): void {
-	const definitions: CompanionActionDefinitions<ActionsSchema> = {
+	const definitions: CompanionActionDefinitions<CoreActionsSchema> = {
 		set_status: {
 			name: 'Set My Status',
 			description: 'Sets the status of the entity this connection is bound to.',
@@ -579,5 +783,10 @@ export function UpdateActions(self: ModuleInstance): void {
 		},
 	}
 
-	self.setActionDefinitions(reportPlacement(self, definitions))
+	const all = {
+		...definitions,
+		...presenterActionDefinitions(self),
+	} as unknown as CompanionActionDefinitions<ActionsSchema>
+
+	self.setActionDefinitions(reportPlacement(self, all))
 }

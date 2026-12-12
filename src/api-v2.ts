@@ -2,6 +2,7 @@ import {
 	CrewLanApiClient,
 	CrewLanApiError,
 	describeCause,
+	isAbortError,
 	parseTimestamp,
 	truncate,
 	type ControlsPatch,
@@ -22,7 +23,11 @@ import {
 	isIntegrationMacroView,
 	isIntegrationOffer,
 	isIntegrationSnapshot,
+	isFolderListing,
 	isItemResponse,
+	isPresenterDisplayAnswer,
+	isPresenterDisplayList,
+	isPresenterLayoutList,
 	type Guard,
 } from './guards.js'
 import type {
@@ -46,7 +51,12 @@ import type {
 	PublicMacroDto,
 	PublicStatusDto,
 	PublicWorkspaceDto,
+	PresenterDisplay,
+	PresenterImage,
+	PresenterLayout,
+	PresenterState,
 } from './types.js'
+import { imageFolderLimit, presenterEventTypes, presenterRequests } from './presenter.js'
 
 /**
  * The CrewLAN integration API `/api/v2` client.
@@ -79,6 +89,7 @@ export const integrationEventTypes = [
 	'intercom.event.listeningChanged',
 	'status.event.indicatorStatusChanged',
 	'entities.event.indicatorUpdated',
+	...presenterEventTypes,
 ] as const
 
 /** The wire ids of the requests the module makes over `/api/v2`, each sent only while the offer holds it. */
@@ -350,6 +361,10 @@ export interface IntegrationState {
 	attends: boolean | null
 	statuses: PublicStatusDto[]
 	status: PublicEntityStatusDto | null
+	/** Presenter's displays, layouts and images; null where the offer holds no `presenter.query.listDisplays`. */
+	presenter: PresenterState | null
+	/** The participants' names by id, from the snapshot. */
+	participants: Record<string, string>
 	/** Null, as `intercom`, where the offer holds no `intercom.query.getControls`: nothing was read. */
 	controls: PublicEntityControlsDto | null
 	macros: PublicMacroDto[]
@@ -394,6 +409,7 @@ export class CrewLanV2Client {
 	private groups: IntegrationGroupView[] = []
 	private entityId: string | null = null
 	private indicatorViews = new Map<string, IntegrationIndicatorView>()
+	private presenter: PresenterState | null = null
 	private offer: IntegrationOffer
 	/** How many `offer` records the stream has written: a `GET /api/v2` answered after one is older than it. */
 	private offerRecords = 0
@@ -453,6 +469,10 @@ export class CrewLanV2Client {
 		if (!this.offers(wireRequests.listGroups)) {
 			this.groups = []
 		}
+
+		if (!this.offers(presenterRequests.listDisplays)) {
+			this.presenter = null
+		}
 	}
 
 	/**
@@ -501,6 +521,7 @@ export class CrewLanV2Client {
 		this.participants = new Map(participants.map((participant) => [participant.id, participant.displayIdentity]))
 		this.groups = groups?.groups ?? []
 		this.indicatorViews = new Map((statuses.indicators ?? []).map((view) => [view.id, view]))
+		this.presenter = await this.loadPresenter(snapshot.data.displays, snapshot.data.layouts, true, options)
 		const standing = statuses.entities.find((candidate) => candidate.entityId === entityId)
 
 		return {
@@ -515,7 +536,194 @@ export class CrewLanV2Client {
 			macros: macros.map((macro) => toPublicMacro(macro, this.mayRunMacros)),
 			intercom: this.intercomState(),
 			indicators: this.indicators(),
+			presenter: this.presenter,
+			participants: this.participantNames(),
 		}
+	}
+
+	/** The participants' names by id, as the last snapshot says. */
+	participantNames(): Record<string, string> {
+		return Object.fromEntries(this.participants)
+	}
+
+	/** Presenter as the last reads and events say, or null where the offer holds no `listDisplays`. */
+	presenterState(): PresenterState | null {
+		return this.presenter
+	}
+
+	/**
+	 * Presenter's displays with their fields, its layouts and, where `withImages`, its images. A
+	 * snapshot carries the displays and layouts, a Core older than Presenter's remote none, which
+	 * are then asked for. What the offer does not hold is not read, and a read the Core refuses
+	 * leaves its part empty: Presenter's keys never fail the connection.
+	 */
+	private async loadPresenter(
+		listed: PresenterDisplay[] | undefined,
+		layouts: PresenterLayout[] | undefined,
+		withImages: boolean,
+		options: RequestOptions,
+	): Promise<PresenterState | null> {
+		if (!this.offers(presenterRequests.listDisplays)) {
+			return null
+		}
+
+		const displays =
+			listed ??
+			(await this.tolerate(async () => this.ask(presenterRequests.listDisplays, {}, isPresenterDisplayList, options)))
+				?.displays ??
+			[]
+		const known =
+			layouts ??
+			(this.offers(presenterRequests.listLayouts)
+				? (await this.tolerate(async () => this.ask(presenterRequests.listLayouts, {}, isPresenterLayoutList, options)))
+						?.layouts
+				: undefined) ??
+			this.presenter?.layouts ??
+			[]
+		const full = await Promise.all(
+			displays.map(async (display) =>
+				this.offers(presenterRequests.getDisplay)
+					? ((await this.tolerate(async () => this.readDisplayRecord(display.id, options))) ?? display)
+					: display,
+			),
+		)
+
+		return {
+			displays: full,
+			layouts: known,
+			images: withImages ? await this.readImages(options) : (this.presenter?.images ?? []),
+		}
+	}
+
+	/** Runs a read whose failure leaves what it fills empty: every failure but an abort. */
+	private async tolerate<T>(read: () => Promise<T>): Promise<T | undefined> {
+		try {
+			return await read()
+		} catch (error) {
+			if (isAbortError(error)) {
+				throw error
+			}
+
+			this.logger.debug(`A Presenter read failed and is left out: ${describeCause(error)}`)
+			return undefined
+		}
+	}
+
+	private async readDisplayRecord(displayId: string, options: RequestOptions): Promise<PresenterDisplay> {
+		return (await this.ask(presenterRequests.getDisplay, { displayId }, isPresenterDisplayAnswer, options)).display
+	}
+
+	/** Every image of the `presenter` space, one `listFolder` per folder from the root down, each image once wherever it sits. */
+	async readImages(options: RequestOptions = {}): Promise<PresenterImage[]> {
+		if (!this.offers(presenterRequests.listFolder)) {
+			return []
+		}
+
+		const images: PresenterImage[] = []
+		const queue: Array<string | null> = [null]
+		const seen = new Set<string>()
+		let read = 0
+
+		for (let folder = queue.shift(); folder !== undefined; folder = queue.shift()) {
+			read += 1
+
+			if (read > imageFolderLimit) {
+				break
+			}
+
+			const listing = await this.tolerate(async () =>
+				this.ask(
+					presenterRequests.listFolder,
+					folder === null ? { space: 'presenter' } : { space: 'presenter', folder },
+					isFolderListing,
+					options,
+				),
+			)
+
+			for (const file of listing?.files ?? []) {
+				if (!seen.has(file.fileId)) {
+					seen.add(file.fileId)
+					images.push({ id: file.fileId, name: file.name })
+				}
+			}
+
+			queue.push(...(listing?.folders ?? []).map((entry) => entry.folderId))
+		}
+
+		if (this.presenter !== null) {
+			this.presenter = { ...this.presenter, images }
+		}
+
+		return images
+	}
+
+	/** Reads one display again, with its fields, and holds it; one the Core no longer has is dropped. */
+	async readDisplay(displayId: string, options: RequestOptions = {}): Promise<PresenterState | null> {
+		if (this.presenter === null || !this.offers(presenterRequests.getDisplay)) {
+			return this.presenter
+		}
+
+		try {
+			this.applyDisplay(await this.readDisplayRecord(displayId, options))
+		} catch (error) {
+			if (error instanceof CrewLanApiError && error.statusCode === 404) {
+				this.dropDisplay(displayId)
+			} else {
+				throw error
+			}
+		}
+
+		return this.presenter
+	}
+
+	/** Reads the displays and layouts again, as a display or a layout created, changed or removed asks. */
+	async reloadPresenter(options: RequestOptions = {}): Promise<PresenterState | null> {
+		this.presenter = await this.loadPresenter(undefined, undefined, false, options)
+		return this.presenter
+	}
+
+	/** Holds a display's answer, keeping the fields of the one held where the answer carries none. */
+	applyDisplay(display: PresenterDisplay): void {
+		if (this.presenter === null) {
+			return
+		}
+
+		const held = this.presenter.displays.find((candidate) => candidate.id === display.id)
+		const fields = display.fields ?? held?.fields
+		const next: PresenterDisplay = { ...display, ...(fields === undefined ? {} : { fields }) }
+
+		this.presenter = {
+			...this.presenter,
+			displays:
+				held === undefined
+					? [...this.presenter.displays, next]
+					: this.presenter.displays.map((candidate) => (candidate.id === display.id ? next : candidate)),
+		}
+	}
+
+	dropDisplay(displayId: string): void {
+		if (this.presenter !== null) {
+			this.presenter = {
+				...this.presenter,
+				displays: this.presenter.displays.filter((display) => display.id !== displayId),
+			}
+		}
+	}
+
+	/**
+	 * Sends one Presenter request and holds the display it answers, which a move's answer
+	 * (`{"display", "moved"}`) and a command's both carry. Refused here, as every request, where the
+	 * offer does not hold it.
+	 */
+	async presenterRequest(wireId: string, body: object, options: RequestOptions = {}): Promise<PresenterDisplay | null> {
+		const answer = await this.ask(wireId, body, isAnything, options)
+		const display = isPresenterDisplayAnswer(answer) ? answer.display : null
+
+		if (display !== null) {
+			this.applyDisplay(display)
+		}
+
+		return display
 	}
 
 	/** The partner of the last controls read's direct call, when the snapshot did not hold their name. */

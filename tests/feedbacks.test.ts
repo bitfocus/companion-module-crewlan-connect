@@ -56,6 +56,8 @@ function createState(input: Partial<CrewLanState> = {}): CrewLanState {
 		targetKind: 'identity',
 		requests: null,
 		indicators: [],
+		presenter: null,
+		participants: {},
 		...input,
 	}
 }

@@ -34,10 +34,12 @@ import {
 	isPublicMacroRemovedEventData,
 } from './guards.js'
 import { UpdatePresets } from './presets.js'
+import { actsForPerson, countdownAt, holderOf, presenterRequests, takeOverWindowMs } from './presenter.js'
 import { getCompanionStatusLabel } from './button-style.js'
 import type {
 	CrewLanChoice,
 	CrewLanState,
+	PresenterHold,
 	IntegrationEventEnvelope,
 	IntercomGroupState,
 	PublicEntityControlsDto,
@@ -81,7 +83,7 @@ const talkReleaseRetryDelaysMs = [250, 1000]
 
 export const authenticationFailedConnectionMessage = 'Could not establish a connection because authentication failed.'
 
-type StateGroup = 'connection' | 'status' | 'controls' | 'macros' | 'intercom' | 'indicators'
+type StateGroup = 'connection' | 'status' | 'controls' | 'macros' | 'intercom' | 'indicators' | 'presenter'
 
 /** What an action that needs `/api/v2` logs over the Public API v1, where it changes nothing. */
 export function needsIntegrationApiMessage(actionName: string): string {
@@ -131,6 +133,15 @@ const feedbackStateGroups: Record<keyof FeedbacksSchema, StateGroup | readonly S
 	group_member: ['connection', 'intercom'],
 	indicator_status_is: 'indicators',
 	indicator_ready: ['connection', 'indicators'],
+	display_live: 'presenter',
+	display_preview: 'presenter',
+	display_preview_differs: 'presenter',
+	display_controlled_by_me: 'presenter',
+	display_take_over_asked: 'presenter',
+	display_operable: 'presenter',
+	display_switch_on: 'presenter',
+	display_countdown_running: 'presenter',
+	display_image_shown: 'presenter',
 }
 
 export function feedbackIdsForGroups(groups: ReadonlySet<StateGroup>): (keyof FeedbacksSchema)[] {
@@ -161,6 +172,8 @@ function createInitialState(): CrewLanState {
 		targetKind: null,
 		requests: null,
 		indicators: [],
+		presenter: null,
+		participants: {},
 	}
 }
 
@@ -441,6 +454,15 @@ export class ModuleInstance extends InstanceBase<ModuleSchema> {
 	private instanceStatus: InstanceStatus | null = null
 	private instanceStatusMessage: string | null = null
 	private destroyed = false
+	/** Per display, the hold a first press on the control key asked about, until a second press or the window's end. */
+	private takeOverAsked = new Map<string, { hold: PresenterHold; timer: NodeJS.Timeout }>()
+	/** The blink of a *Take from …?* key: flips every half second while one is asked. */
+	private blinkTimer: NodeJS.Timeout | null = null
+	private blinkOn = false
+	/** Counts a running countdown's time left down on the second. */
+	private clockTimer: NodeJS.Timeout | null = null
+	private imagesInFlight = false
+	private imagesAgain = false
 
 	constructor(internal: unknown) {
 		super(internal)
@@ -457,6 +479,7 @@ export class ModuleInstance extends InstanceBase<ModuleSchema> {
 
 	async destroy(): Promise<void> {
 		this.destroyed = true
+		this.clearPresenterTimers()
 		this.clearAlertTimer()
 		this.cleanupConnection()
 	}
@@ -492,6 +515,7 @@ export class ModuleInstance extends InstanceBase<ModuleSchema> {
 	/** Re-registers actions, feedbacks and presets; only needed when the buttons themselves change. */
 	updateDefinitions(): void {
 		this.registeredDefinitionsKey = this.definitionsKey()
+		this.updateVariableDefinitions()
 		this.updateActions()
 		this.updateFeedbacks()
 		this.updatePresets()
@@ -1203,6 +1227,7 @@ export class ModuleInstance extends InstanceBase<ModuleSchema> {
 		this.clearReconnectTimer()
 		this.clearPollTimer()
 		this.clearControlsTimer()
+		this.clearPresenterTimers()
 		this.pollAgain = false
 		this.clearStreamRestartTimer()
 		this.stopEventStream()
@@ -1371,6 +1396,8 @@ export class ModuleInstance extends InstanceBase<ModuleSchema> {
 			// The offer as it stands now: an `offer` record may have arrived while the snapshot was read.
 			requests: api.offeredRequests(),
 			indicators: api.indicators(),
+			presenter: snapshot.presenter,
+			participants: snapshot.participants,
 			lastError: '',
 		})
 		this.setInstanceStatus(InstanceStatus.Ok)
@@ -1729,6 +1756,35 @@ export class ModuleInstance extends InstanceBase<ModuleSchema> {
 			case 'status.event.indicatorStatusChanged':
 			case 'entities.event.indicatorUpdated':
 				this.applyIndicatorEvent(event, generation)
+				return
+			case 'presenter.event.fieldChanged':
+			case 'presenter.event.layoutShown':
+			case 'presenter.event.previewChanged':
+			case 'presenter.event.operatorChanged':
+				// An act on one display: that display is read again, with its fields.
+				if (typeof payload.displayId === 'string') {
+					void this.refreshPresenter(generation, payload.displayId)
+				}
+
+				return
+			case 'presenter.event.displayCreated':
+			case 'presenter.event.displayUpdated':
+			case 'presenter.event.displayRemoved':
+			case 'presenter.event.layoutCreated':
+			case 'presenter.event.layoutUpdated':
+			case 'presenter.event.layoutRemoved':
+				// A list changed, or the layouts' fields: both are read again.
+				void this.refreshPresenter(generation, null)
+				return
+			case 'files.event.fileStored':
+			case 'files.event.fileDiscarded':
+			case 'files.event.folderCreated':
+			case 'files.event.entryRenamed':
+			case 'files.event.entryDeleted':
+				if (touchesPresenterImages(payload)) {
+					void this.refreshImages(generation)
+				}
+
 				return
 			case 'status.event.statusDefined':
 			case 'status.event.statusUpdated':
@@ -2375,6 +2431,16 @@ export class ModuleInstance extends InstanceBase<ModuleSchema> {
 			requests: this.state.requests,
 			indicators: this.state.indicators.map((indicator) => [indicator.id, indicator.name, indicator.statusIds]),
 			groups: (this.state.intercom?.groups ?? []).map((group) => [group.id, group.name]),
+			// Presenter's keys: its displays, their layouts, the layouts' fields and the images.
+			presenter:
+				this.state.presenter === null
+					? null
+					: [
+							this.state.presenter.displays.map((display) => [display.id, display.name, display.layouts]),
+							this.state.presenter.layouts.map((layout) => [layout.id, layout.name, layout.fields ?? []]),
+							this.state.presenter.images.map((image) => [image.id, image.name]),
+						],
+			targetKind: this.state.targetKind,
 			// Every selectable status is an indicator's choice; the settable ones are the target's too.
 			statuses: this.getSelectableStatuses().map((status) => [
 				status.id,
@@ -2435,6 +2501,15 @@ export class ModuleInstance extends InstanceBase<ModuleSchema> {
 			changed.add('macros')
 		}
 
+		if (
+			!sameJson(previous.presenter, next.presenter) ||
+			previous.targetKind !== next.targetKind ||
+			previous.entityId !== next.entityId ||
+			!sameJson(previous.participants, next.participants)
+		) {
+			changed.add('presenter')
+		}
+
 		const [firstFeedbackId, ...otherFeedbackIds] = feedbackIdsForGroups(changed)
 
 		if (firstFeedbackId !== undefined) {
@@ -2444,7 +2519,310 @@ export class ModuleInstance extends InstanceBase<ModuleSchema> {
 		if (this.definitionsKey() !== this.registeredDefinitionsKey) {
 			this.updateDefinitions()
 		}
+
+		this.keepPresenterClock()
 	}
+
+	// ---------------------------------------------------------------------------
+	// Presenter
+	// ---------------------------------------------------------------------------
+
+	/** The hold a first press on a display's control key asked about, while the question stands. */
+	getTakeOverAsked(displayId: string): PresenterHold | null {
+		return this.takeOverAsked.get(displayId)?.hold ?? null
+	}
+
+	/** Whether a blinking key is lit in this half second. */
+	isBlinkOn(): boolean {
+		return this.blinkOn
+	}
+
+	/** Sends one Presenter act and holds the display it answers. */
+	async presenterAct(wireId: string, body: object, actionName: string): Promise<void> {
+		const api = this.requireIntegrationApi(actionName)
+
+		if (api === null) {
+			return
+		}
+
+		this.requireEntityId()
+		await this.sendPresenter(api, wireId, body)
+	}
+
+	private async sendPresenter(api: CrewLanV2Client, wireId: string, body: object): Promise<void> {
+		const generation = this.generation
+
+		await api.presenterRequest(wireId, body, this.requestOptions())
+
+		if (!this.isCurrent(generation)) {
+			return
+		}
+
+		this.lastLocalWriteAt = Date.now()
+		this.notePresent()
+		this.updateState({ presenter: api.presenterState(), lastError: '' })
+	}
+
+	/**
+	 * A countdown's one *Start/Stop* key: stops it while it runs, starts it otherwise. `layoutId` is
+	 * left out of the request where it is empty, so the Core finds the layout as it does for any act.
+	 */
+	async toggleCountdown(displayId: string, layoutId: string, field: string): Promise<void> {
+		const display = this.state.presenter?.displays.find((candidate) => candidate.id === displayId)
+
+		if (display === undefined) {
+			this.log('warn', `Presenter: CrewLAN has no display with id "${displayId}".`)
+			return
+		}
+
+		const running = countdownAt(display, field, Date.now()).running
+
+		await this.presenterAct(
+			running ? presenterRequests.stopCountdown : presenterRequests.startCountdown,
+			{ displayId, ...(layoutId.length > 0 ? { layoutId } : {}), field },
+			'Presenter: Countdown',
+		)
+	}
+
+	/**
+	 * The control key of a display. Free: takes control. Yours: releases it. Another's: a first press
+	 * asks *Take from …?* for 3 seconds, and a second within them takes over, naming the hold the
+	 * first one saw, so a display somebody else took meanwhile is never displaced unasked. A refusal
+	 * of that (`409 display_operated`) reads the display again and asks anew of its new holder.
+	 */
+	async pressControl(displayId: string): Promise<void> {
+		const api = this.requireIntegrationApi('Presenter: Control')
+
+		if (api === null) {
+			return
+		}
+
+		if (!actsForPerson(this.state)) {
+			this.log('warn', 'Presenter: Control: this connection acts for nobody, so it holds no display and needs none.')
+			return
+		}
+
+		const display = this.state.presenter?.displays.find((candidate) => candidate.id === displayId)
+
+		if (display === undefined) {
+			this.log('warn', `Presenter: CrewLAN has no display with id "${displayId}".`)
+			return
+		}
+
+		const holder = holderOf(display, this.state.entityId)
+
+		if (holder === 'free') {
+			await this.sendPresenter(api, presenterRequests.beginOperating, { displayId })
+			return
+		}
+
+		if (holder === 'me') {
+			this.stopAsking(displayId)
+			await this.sendPresenter(api, presenterRequests.endOperating, { displayId })
+			return
+		}
+
+		const asked = this.takeOverAsked.get(displayId)?.hold
+
+		if (asked === undefined || display.operator === null) {
+			if (display.operator !== null) {
+				this.askTakeOver(displayId, display.operator)
+			}
+
+			return
+		}
+
+		this.stopAsking(displayId)
+
+		try {
+			await this.sendPresenter(api, presenterRequests.beginOperating, { displayId, takeOver: asked })
+		} catch (error) {
+			if (!(error instanceof CrewLanApiError && error.statusCode === 409 && error.code === 'display_operated')) {
+				throw error
+			}
+
+			await this.askAgain(api, displayId)
+		}
+	}
+
+	/** After a refused take-over: the display as it is now, and the question about its new holder if another holds it. */
+	private async askAgain(api: CrewLanV2Client, displayId: string): Promise<void> {
+		const generation = this.generation
+
+		await api.readDisplay(displayId, this.requestOptions())
+
+		if (!this.isCurrent(generation)) {
+			return
+		}
+
+		const presenter = api.presenterState()
+
+		this.updateState({ presenter })
+
+		const display = presenter?.displays.find((candidate) => candidate.id === displayId)
+
+		if (display?.operator != null && holderOf(display, this.state.entityId) === 'other') {
+			this.askTakeOver(displayId, display.operator)
+		}
+	}
+
+	private askTakeOver(displayId: string, hold: PresenterHold): void {
+		this.stopAsking(displayId)
+		this.takeOverAsked.set(displayId, {
+			hold,
+			timer: setTimeout(() => {
+				this.stopAsking(displayId)
+			}, takeOverWindowMs),
+		})
+		this.blinkOn = true
+		this.blinkTimer ??= setInterval(() => {
+			this.blinkOn = !this.blinkOn
+			this.publishPresenterOutputs()
+		}, 500)
+		this.publishPresenterOutputs()
+	}
+
+	private stopAsking(displayId: string): void {
+		const asked = this.takeOverAsked.get(displayId)
+
+		if (asked === undefined) {
+			return
+		}
+
+		clearTimeout(asked.timer)
+		this.takeOverAsked.delete(displayId)
+
+		if (this.takeOverAsked.size === 0 && this.blinkTimer !== null) {
+			clearInterval(this.blinkTimer)
+			this.blinkTimer = null
+			this.blinkOn = false
+		}
+
+		this.publishPresenterOutputs()
+	}
+
+	/** What changes without a state change: the control key's text and blink, a countdown's time left. */
+	private publishPresenterOutputs(): void {
+		if (this.destroyed) {
+			return
+		}
+
+		UpdateVariableValues(this)
+
+		const ids = feedbackIdsForGroups(new Set<StateGroup>(['presenter']))
+		const [first, ...others] = ids
+
+		if (first !== undefined) {
+			this.checkFeedbacks(first, ...others)
+		}
+	}
+
+	/** Ticks once a second while any countdown runs, so its time left and its running feedback follow the clock. */
+	private keepPresenterClock(): void {
+		const running = (this.state.presenter?.displays ?? []).some((display) =>
+			Object.entries(display.fields ?? {}).some(
+				([name, value]) => typeof value.endsAt === 'string' && countdownAt(display, name, Date.now()).running,
+			),
+		)
+
+		if (running && this.clockTimer === null) {
+			this.clockTimer = setInterval(() => {
+				this.publishPresenterOutputs()
+				this.keepPresenterClock()
+			}, 1000)
+		} else if (!running && this.clockTimer !== null) {
+			clearInterval(this.clockTimer)
+			this.clockTimer = null
+		}
+	}
+
+	private clearPresenterTimers(): void {
+		for (const asked of this.takeOverAsked.values()) {
+			clearTimeout(asked.timer)
+		}
+
+		this.takeOverAsked.clear()
+
+		if (this.blinkTimer !== null) {
+			clearInterval(this.blinkTimer)
+			this.blinkTimer = null
+		}
+
+		if (this.clockTimer !== null) {
+			clearInterval(this.clockTimer)
+			this.clockTimer = null
+		}
+
+		this.blinkOn = false
+	}
+
+	/** Reads one display again with its fields, or, with null, the displays and layouts. */
+	private async refreshPresenter(generation: number, displayId: string | null): Promise<void> {
+		const api = this.api
+
+		if (!(api instanceof CrewLanV2Client) || !this.state.connected) {
+			return
+		}
+
+		try {
+			const presenter =
+				displayId === null
+					? await api.reloadPresenter(this.requestOptions())
+					: await api.readDisplay(displayId, this.requestOptions())
+
+			if (generation === this.generation && this.state.connected) {
+				this.updateState({ presenter })
+			}
+		} catch (error) {
+			if (!isAbortError(error)) {
+				this.log('debug', `Could not read Presenter again: ${describeError(error)}`)
+			}
+		}
+	}
+
+	/** Walks the `presenter` space again; one walk at a time, a second asked while it runs follows it. */
+	private async refreshImages(generation: number): Promise<void> {
+		const api = this.api
+
+		if (!(api instanceof CrewLanV2Client) || !this.state.connected) {
+			return
+		}
+
+		if (this.imagesInFlight) {
+			this.imagesAgain = true
+			return
+		}
+
+		this.imagesInFlight = true
+
+		try {
+			do {
+				this.imagesAgain = false
+				await api.readImages(this.requestOptions())
+
+				if (generation === this.generation && this.state.connected) {
+					this.updateState({ presenter: api.presenterState() })
+				}
+			} while (this.imagesAgain)
+		} catch (error) {
+			if (!isAbortError(error)) {
+				this.log('debug', `Could not read Presenter's images again: ${describeError(error)}`)
+			}
+		} finally {
+			this.imagesInFlight = false
+		}
+	}
+}
+
+/** Whether a files event concerns a place of the `presenter` space; one with no place is a discarded file's, which may be an image's. */
+export function touchesPresenterImages(payload: Record<string, unknown>): boolean {
+	const place = payload.place
+
+	if (typeof place === 'object' && place !== null) {
+		return (place as { space?: unknown }).space === 'presenter'
+	}
+
+	return typeof payload.purpose === 'string' && payload.purpose.length > 0 && payload.reason !== undefined
 }
 
 export default ModuleInstance

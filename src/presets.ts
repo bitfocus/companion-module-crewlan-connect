@@ -6,6 +6,8 @@ import type {
 } from '@companion-module/base'
 import { wireRequests } from './api-v2.js'
 import { isOffered } from './feedbacks.js'
+import { actsForPerson, displayVariable, countdownVariable, presenterRequests, variableSafe } from './presenter.js'
+import type { PresenterDisplay, PresenterField, PresenterLayout } from './types.js'
 import type ModuleInstance from './main.js'
 import type { ModuleSchema } from './main.js'
 import { getCompanionMacroButtonStyle, getCompanionStatusButtonStyle, getOfflineButtonStyle } from './button-style.js'
@@ -70,6 +72,359 @@ function connectionReady(style: CompanionButtonStyleProps): PresetFeedback {
 
 // v1's talk availability says nothing of the owner's presence, so the Global Talk keys grey on both.
 const globalTalkAlsoReady: PresetFeedback[] = [{ feedbackId: 'connection_ready', options: {}, style: {} }]
+
+const presenterTextColor = 0xffffff
+const presenterIdleColor = 0x2e3a4a
+const presenterNextColor = 0x2979ff
+const presenterLiveColor = 0xcf2929
+const presenterOnColor = 0x30a75b
+
+type PresenterSection = Array<{ id: string; type: 'simple'; name: string; presets: string[] }>
+
+/**
+ * Presenter's keys, a section for each display. Every preset is made only where the offer holds
+ * the requests its key sends (`offers`, per request), so a Core that offers Presenter in part, an
+ * older one, or Basic shows what it may and nothing of the rest. A key that operates carries
+ * `display_operable`, which dims it while the participant the connection acts for does not control
+ * the display; the control key does not, and a connection with no participant behind it gets no
+ * control key at all.
+ */
+function presenterSections(
+	self: ModuleInstance,
+	presets: CompanionPresetDefinitions<ModuleSchema>,
+): CompanionPresetSection<ModuleSchema>[] {
+	const state = self.getCrewLanState()
+	const presenter = state.presenter
+	const requests = state.requests
+
+	if (presenter === null || requests === null) {
+		return []
+	}
+
+	const offers = (...wires: string[]): boolean => wires.every((wire) => requests.includes(wire))
+	const sections: CompanionPresetSection<ModuleSchema>[] = []
+
+	for (const display of presenter.displays) {
+		const displayOptions = { displayId: display.id }
+		const variable = (suffix: string): string => `$(crewlan:${displayVariable(display.id, suffix)})`
+		const idBase = `presenter_${display.id}`
+		const operating = (
+			id: string,
+			name: string,
+			style: CompanionButtonStyleProps,
+			states: PresenterFeedbackList,
+			steps: Preset['steps'],
+			wires: string[],
+		): string | null => {
+			if (!offers(...wires)) {
+				return null
+			}
+
+			presets[id] = greyedPreset({
+				name,
+				style,
+				ready: connectionReady(style),
+				alsoReady: [{ feedbackId: 'display_operable', options: displayOptions, style: {} }],
+				states,
+				steps,
+			})
+
+			return id
+		}
+		const act = (actionId: string, options: Record<string, unknown>): Preset['steps'] =>
+			[{ down: [{ actionId, options: { ...displayOptions, ...options } }], up: [] }] as Preset['steps']
+		const definitions: PresenterSection = []
+		const present = (id: string, name: string, ids: (string | null)[]): void => {
+			const kept = ids.filter((entry): entry is string => entry !== null)
+
+			if (kept.length > 0) {
+				definitions.push({ id: `${idBase}-${id}`, type: 'simple' as const, name, presets: kept })
+			}
+		}
+		const idle = (text: string) => keyStyle(text, presenterTextColor, presenterIdleColor)
+
+		present('next', 'Next layout and Show', [
+			operating(
+				`${idBase}_previous`,
+				`${display.name}: Previous`,
+				idle(`\u25c0 Previous\n${variable('preview')}`),
+				[],
+				act('presenter_step_preview', { by: -1 }),
+				[presenterRequests.stepPreview],
+			),
+			operating(
+				`${idBase}_next`,
+				`${display.name}: Next`,
+				idle(`Next \u25b6\n${variable('preview')}`),
+				[],
+				act('presenter_step_preview', { by: 1 }),
+				[presenterRequests.stepPreview],
+			),
+			operating(
+				`${idBase}_show`,
+				`${display.name}: Show`,
+				idle('Show'),
+				[
+					{
+						feedbackId: 'display_preview_differs',
+						options: displayOptions,
+						style: { bgcolor: presenterNextColor, color: presenterTextColor },
+					},
+				],
+				act('presenter_show_preview', {}),
+				[presenterRequests.showPreview],
+			),
+			operating(
+				`${idBase}_black`,
+				`${display.name}: Black`,
+				idle('Black'),
+				[],
+				act('presenter_show_layout', { layoutId: 'black' }),
+				[presenterRequests.showLayout],
+			),
+		])
+
+		if (offers(presenterRequests.showLayout)) {
+			const liveStyle = keyStyle(`Live\n${variable('live')}`, presenterTextColor, presenterLiveColor)
+
+			presets[`${idBase}_live`] = greyedPreset({
+				name: `${display.name}: Live layout`,
+				style: liveStyle,
+				ready: connectionReady(liveStyle),
+				states: [],
+				steps: [{ down: [], up: [] }],
+			})
+			present('live', 'Live layout', [`${idBase}_live`])
+		}
+
+		present(
+			'layouts',
+			'Layouts',
+			display.layouts.map((layoutId) => {
+				const layout = presenter.layouts.find((candidate) => candidate.id === layoutId)
+
+				return layout === undefined
+					? null
+					: operating(
+							`${idBase}_layout_${layout.id}`,
+							`${display.name}: ${layout.name}`,
+							idle(layout.name),
+							[
+								{
+									feedbackId: 'display_preview',
+									options: { ...displayOptions, layoutId: layout.id },
+									style: { bgcolor: presenterNextColor, color: presenterTextColor },
+								},
+								{
+									feedbackId: 'display_live',
+									options: { ...displayOptions, layoutId: layout.id },
+									style: { bgcolor: presenterLiveColor, color: presenterTextColor },
+								},
+							],
+							act('presenter_preview_layout', { layoutId: layout.id }),
+							[presenterRequests.previewLayout],
+						)
+			}),
+		)
+
+		if (actsForPerson(state) && offers(presenterRequests.beginOperating, presenterRequests.endOperating)) {
+			const controlStyle = idle(variable('control'))
+
+			presets[`${idBase}_control`] = greyedPreset({
+				name: `${display.name}: Control`,
+				style: controlStyle,
+				ready: connectionReady(controlStyle),
+				states: [
+					{
+						feedbackId: 'display_controlled_by_me',
+						options: displayOptions,
+						style: { bgcolor: presenterOnColor, color: presenterTextColor },
+					},
+					{
+						feedbackId: 'display_take_over_asked',
+						options: displayOptions,
+						style: { bgcolor: 0xff9800, color: 0x000000 },
+					},
+				],
+				steps: act('presenter_control', {}),
+			})
+			present('control', 'Control', [`${idBase}_control`])
+		}
+
+		for (const layoutId of display.layouts) {
+			const layout = presenter.layouts.find((candidate) => candidate.id === layoutId)
+
+			if (layout !== undefined) {
+				const ids = (layout.fields ?? []).flatMap((field, index) =>
+					fieldPresets(presenter.images, idBase, display, layout, field, index, operating, act),
+				)
+
+				present(`fields-${layout.id}`, `${layout.name}: controls`, ids)
+			}
+		}
+
+		if (definitions.length > 0) {
+			sections.push({ id: `presenter-${display.id}`, name: `Presenter: ${display.name}`, definitions })
+		}
+	}
+
+	return sections
+}
+
+type PresenterFeedbackList = PresetFeedback[]
+
+/** The keys of one field of a layout, by its kind: what the Control View offers, a text's prepared lines left to the actions. */
+function fieldPresets(
+	images: readonly { id: string; name: string }[],
+	idBase: string,
+	display: PresenterDisplay,
+	layout: PresenterLayout,
+	field: PresenterField,
+	index: number,
+	operating: (
+		id: string,
+		name: string,
+		style: CompanionButtonStyleProps,
+		states: PresenterFeedbackList,
+		steps: Preset['steps'],
+		wires: string[],
+	) => string | null,
+	act: (actionId: string, options: Record<string, unknown>) => Preset['steps'],
+): (string | null)[] {
+	const base = `${idBase}_${layout.id}_${String(index)}_${variableSafe(field.name)}`
+	const own = { layoutId: layout.id, field: field.name }
+	const idle = (text: string) => keyStyle(text, presenterTextColor, presenterIdleColor)
+	const lit = (feedbackId: 'display_switch_on' | 'display_countdown_running' | 'display_image_shown', extra = {}) =>
+		({
+			feedbackId,
+			options: { displayId: display.id, field: field.name, ...extra },
+			style: { bgcolor: presenterOnColor, color: presenterTextColor },
+		}) as PresetFeedback
+	const name = (text: string) => `${display.name}, ${layout.name}: ${text}`
+
+	switch (field.kind) {
+		case 'text':
+			return [
+				operating(
+					`${base}_show`,
+					name(`Show ${field.name}`),
+					idle(`Show\n${field.name}`),
+					[],
+					act('presenter_show_text', { ...own, text: '' }),
+					[presenterRequests.showText],
+				),
+				operating(
+					`${base}_clear`,
+					name(`Clear ${field.name}`),
+					idle(`Clear\n${field.name}`),
+					[],
+					act('presenter_clear_text', own),
+					[presenterRequests.clearText],
+				),
+			]
+		case 'countdown': {
+			const left = `$(crewlan:${countdownVariable(display.id, field.name)})`
+
+			return [
+				operating(
+					`${base}_startstop`,
+					name(`Start/Stop ${field.name}`),
+					idle(`${field.name}\n${left}`),
+					[lit('display_countdown_running')],
+					act('presenter_countdown_toggle', own),
+					[presenterRequests.startCountdown, presenterRequests.stopCountdown],
+				),
+				operating(
+					`${base}_minus`,
+					name(`${field.name} \u22121 min`),
+					idle(`\u22121 min\n${field.name}`),
+					[],
+					act('presenter_adjust_countdown', { ...own, seconds: -60 }),
+					[presenterRequests.adjustCountdown],
+				),
+				operating(
+					`${base}_plus`,
+					name(`${field.name} +1 min`),
+					idle(`+1 min\n${field.name}`),
+					[],
+					act('presenter_adjust_countdown', { ...own, seconds: 60 }),
+					[presenterRequests.adjustCountdown],
+				),
+				operating(
+					`${base}_set`,
+					name(`Set ${field.name}`),
+					idle(`Set\n${field.name}`),
+					[],
+					act('presenter_set_countdown', { ...own, mode: 'duration', minutes: 5, secondsPart: 0, time: '12:00' }),
+					[presenterRequests.setCountdown],
+				),
+				operating(
+					`${base}_reset`,
+					name(`Reset ${field.name}`),
+					idle(`Reset\n${field.name}`),
+					[],
+					act('presenter_reset_field', own),
+					[presenterRequests.resetField],
+				),
+			]
+		}
+		case 'switch':
+			return [
+				operating(
+					`${base}_toggle`,
+					name(field.name),
+					idle(field.name),
+					[lit('display_switch_on')],
+					act('presenter_toggle_switch', own),
+					[presenterRequests.toggleSwitch],
+				),
+			]
+		case 'notes':
+			return [
+				...(field.presets ?? []).map((preset, number) =>
+					operating(
+						`${base}_note_${String(number)}`,
+						name(`Note: ${preset.text}`),
+						idle(preset.text),
+						[],
+						act('presenter_show_note', { ...own, text: preset.text, style: preset.style, seconds: 0, replace: false }),
+						[presenterRequests.showNote],
+					),
+				),
+				operating(
+					`${base}_clearall`,
+					name(`Clear all ${field.name}`),
+					idle(`Clear all\n${field.name}`),
+					[],
+					act('presenter_clear_notes', own),
+					[presenterRequests.clearNotes],
+				),
+			]
+		case 'image':
+			return [
+				operating(
+					`${base}_none`,
+					name(`${field.name}: None`),
+					idle(`None\n${field.name}`),
+					[lit('display_image_shown', { fileId: '' })],
+					act('presenter_show_image', { ...own, fileId: '' }),
+					[presenterRequests.showImage],
+				),
+				...images.map((image) =>
+					operating(
+						`${base}_image_${image.id}`,
+						name(`${field.name}: ${image.name}`),
+						idle(image.name),
+						[lit('display_image_shown', { fileId: image.id })],
+						act('presenter_show_image', { ...own, fileId: image.id }),
+						[presenterRequests.showImage],
+					),
+				),
+			]
+		default:
+			return []
+	}
+}
 
 /**
  * The presets offered are those whose actions' requests the connection's offer holds now (over v1,
@@ -507,5 +862,6 @@ export function UpdatePresets(self: ModuleInstance): void {
 			: []),
 	]
 
+	structure.push(...presenterSections(self, presets))
 	self.setPresetDefinitions(structure, presets)
 }

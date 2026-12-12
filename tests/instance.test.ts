@@ -371,8 +371,8 @@ describe('module against a CrewLAN stub', () => {
 	})
 
 	it('registers its full Companion surface', () => {
-		assert.equal(host.registered.actions.length, 20)
-		assert.equal(host.registered.feedbacks.length, 28)
+		assert.equal(host.registered.actions.length, 44)
+		assert.equal(host.registered.feedbacks.length, 37)
 		assert.equal(host.registered.variables.length, 25)
 		// Four fixed presets, one per selectable status, one per runnable macro.
 		assert.equal(host.registered.presets.length, 7)

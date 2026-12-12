@@ -1,7 +1,19 @@
 import type ModuleInstance from './main.js'
 import { getCompanionStatusLabel } from './button-style.js'
+import {
+	controlText,
+	countdownAt,
+	countdownVariable,
+	displayVariable,
+	formatLeft,
+	layoutNameOf,
+	previewLayoutId,
+} from './presenter.js'
 
-export type VariablesSchema = {
+/** The module's own variables, and one set per display of Presenter beside them (`variables.ts` names them). */
+export type VariablesSchema = FixedVariables & Record<string, string | number | boolean | undefined>
+
+type FixedVariables = {
 	workspace_name: string
 	entity_name: string
 	entity_position: string
@@ -29,8 +41,67 @@ export type VariablesSchema = {
 	target_kind: string
 }
 
+/** The countdown fields of the layouts a display offers, each name once. */
+function countdownFields(self: ModuleInstance, layoutIds: readonly string[]): string[] {
+	const names = new Set<string>()
+
+	for (const layout of self.getCrewLanState().presenter?.layouts ?? []) {
+		if (layoutIds.includes(layout.id)) {
+			for (const field of layout.fields ?? []) {
+				if (field.kind === 'countdown') {
+					names.add(field.name)
+				}
+			}
+		}
+	}
+
+	return [...names]
+}
+
+/** Per display `live`, `preview`, `operator` and the control key's `control` text, and each countdown's time left. */
+function displayVariableDefinitions(self: ModuleInstance): Record<string, { name: string }> {
+	const definitions: Record<string, { name: string }> = {}
+
+	for (const display of self.getCrewLanState().presenter?.displays ?? []) {
+		definitions[displayVariable(display.id, 'live')] = { name: `${display.name}: live layout` }
+		definitions[displayVariable(display.id, 'preview')] = { name: `${display.name}: next layout` }
+		definitions[displayVariable(display.id, 'operator')] = { name: `${display.name}: who controls it` }
+		definitions[displayVariable(display.id, 'control')] = { name: `${display.name}: control key text` }
+
+		for (const field of countdownFields(self, display.layouts)) {
+			definitions[countdownVariable(display.id, field)] = { name: `${display.name}: ${field}, time left (mm:ss)` }
+		}
+	}
+
+	return definitions
+}
+
+function displayVariableValues(self: ModuleInstance): Record<string, string> {
+	const state = self.getCrewLanState()
+	const layouts = state.presenter?.layouts ?? []
+	const values: Record<string, string> = {}
+	const now = Date.now()
+
+	for (const display of state.presenter?.displays ?? []) {
+		const asked = self.getTakeOverAsked(display.id)
+
+		values[displayVariable(display.id, 'live')] = layoutNameOf(layouts, display.shown)
+		values[displayVariable(display.id, 'preview')] = layoutNameOf(layouts, previewLayoutId(display))
+		values[displayVariable(display.id, 'operator')] =
+			display.operator === null ? '' : (state.participants[display.operator.entityId] ?? '')
+		values[displayVariable(display.id, 'control')] = controlText(display, state.entityId, state.participants, asked)
+
+		for (const field of countdownFields(self, display.layouts)) {
+			values[countdownVariable(display.id, field)] = formatLeft(countdownAt(display, field, now).left)
+		}
+	}
+
+	return values
+}
+
 export function UpdateVariableDefinitions(self: ModuleInstance): void {
 	self.setVariableDefinitions({
+		...displayVariableDefinitions(self),
 		workspace_name: { name: 'Workspace name' },
 		entity_name: { name: 'Entity name' },
 		entity_position: { name: 'Entity position' },
@@ -66,6 +137,7 @@ export function UpdateVariableValues(self: ModuleInstance): void {
 	const runningMacros = state.macros.filter((macro) => macro.running)
 
 	self.setVariableValues({
+		...displayVariableValues(self),
 		workspace_name: state.workspace?.name ?? '',
 		entity_name: state.entity?.displayName ?? '',
 		entity_position: state.entity?.position ?? '',

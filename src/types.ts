@@ -237,6 +237,10 @@ export interface CrewLanState {
 	requests: string[] | null
 	/** Every status indicator this connection may set now, in CrewLAN's order (v2 only). */
 	indicators: IndicatorState[]
+	/** Presenter's displays, layouts and images (v2 only); null where the offer holds no `listDisplays`. */
+	presenter: PresenterState | null
+	/** Names of the participants by id, for a display's operator (v2 only). */
+	participants: Record<string, string>
 }
 
 /** Which CrewLAN API a connection speaks: the integration API `/api/v2`, or the Public API v1. */
@@ -395,6 +399,58 @@ export interface IntegrationSnapshot {
 		indicators?: IntegrationIndicatorView[]
 	}
 	macros: IntegrationMacroView[]
+	/** Presenter's displays without their fields; absent from a Core that predates Presenter's remote. */
+	displays?: PresenterDisplay[]
+	/** Presenter's layouts with their fields; absent as `displays` is. */
+	layouts?: PresenterLayout[]
+}
+
+/** One field a layout names, as `presenter.query.listLayouts` writes it. */
+export interface PresenterField {
+	name: string
+	kind: string
+	/** A notes field's styles. */
+	styles?: Array<{ id: string; name: string }>
+	/** A notes field's prepared notes. */
+	presets?: Array<{ text: string; style: string }>
+}
+
+/** One layout of `presenter.query.listLayouts`. */
+export interface PresenterLayout {
+	id: string
+	name: string
+	fields?: PresenterField[]
+}
+
+/** Who operates a display, and since when. */
+export interface PresenterHold {
+	entityId: string
+	since: string
+}
+
+/** One display; `fields` is there from `getDisplay` alone, each value as the Core writes it. */
+export interface PresenterDisplay {
+	id: string
+	name: string
+	layouts: string[]
+	shown: string | null
+	/** Null while the next layout follows the live one; `{ layoutId: null }` is black chosen. */
+	preview: { layoutId: string | null } | null
+	operator: PresenterHold | null
+	fields?: Record<string, Record<string, unknown>>
+}
+
+/** One image of the `presenter` space, wherever it sits. */
+export interface PresenterImage {
+	id: string
+	name: string
+}
+
+/** What the module knows of Presenter: null in the state where the Core does not offer it. */
+export interface PresenterState {
+	displays: PresenterDisplay[]
+	layouts: PresenterLayout[]
+	images: PresenterImage[]
 }
 
 /** `intercom.query.getControls`, and the answer of `intercom.command.setControls`. */
