@@ -273,7 +273,7 @@ function presenterSections(
 
 type PresenterFeedbackList = PresetFeedback[]
 
-/** The keys of one field of a layout, by its kind: what the Control View offers, a text's prepared lines left to the actions. */
+/** The keys of one field of a layout, by its kind, as `companion/HELP.md` *Presenter* lists them; a text's prepared lines left to the actions. */
 function fieldPresets(
 	images: readonly { id: string; name: string }[],
 	idBase: string,
