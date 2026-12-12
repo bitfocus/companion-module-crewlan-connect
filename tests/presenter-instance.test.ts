@@ -195,7 +195,8 @@ interface Host {
 	instance: ModuleInstance
 	variables: Record<string, unknown>
 	presets: string[]
-	actions: Record<string, { callback: (event: { options: Record<string, unknown> }) => Promise<void> }>
+	presetNames: string[]
+	actions: Record<string, { name: string; callback: (event: { options: Record<string, unknown> }) => Promise<void> }>
 	status: string | null
 	logs: string[]
 }
@@ -205,6 +206,7 @@ function createHost(): Host {
 		instance: null as unknown as ModuleInstance,
 		variables: {},
 		presets: [],
+		presetNames: [],
 		actions: {},
 		status: null,
 		logs: [],
@@ -218,8 +220,9 @@ function createHost(): Host {
 			host.actions = actions
 		},
 		setFeedbackDefinitions: () => undefined,
-		setPresetDefinitions: (_structure: unknown, presets: Record<string, unknown>) => {
+		setPresetDefinitions: (_structure: unknown, presets: Record<string, { name: string }>) => {
 			host.presets = Object.keys(presets)
+			host.presetNames = Object.values(presets).map((preset) => preset.name)
 		},
 		setVariableDefinitions: () => undefined,
 		setVariableValues: (values: Record<string, unknown>) => Object.assign(host.variables, values),
@@ -328,6 +331,16 @@ describe('Presenter keys against a Workspace serving /api/v2', () => {
 			assert.ok(host.presets.some((id) => id.endsWith('_image_fil-2')))
 			assert.ok(host.presets.some((id) => id.endsWith('_startstop')))
 			assert.ok(host.presets.some((id) => id.endsWith('_toggle')))
+			// A prepared notice is listed by its field, as an image is: two notices fields stay apart.
+			assert.ok(host.presetNames.includes('Stage, Welcome: Alerts: Time!'), host.presetNames.join('\n'))
+			// The wire says note, what a person reads says notice: the module has nothing of the app Notes.
+			assert.deepEqual(
+				[...host.presetNames, ...Object.values(host.actions).map((action) => action.name)].filter((name) =>
+					/\bnotes?\b/i.test(name),
+				),
+				[],
+			)
+			assert.equal(host.actions.presenter_show_note?.name, 'Presenter: Show Notice')
 		} finally {
 			await stop()
 		}

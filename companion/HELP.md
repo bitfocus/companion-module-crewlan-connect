@@ -139,8 +139,8 @@ layout, blue while it is the next one and red while it is live. Beneath them eve
 display has its controls: a text's _Show_ and _Clear_ (type the text in the action), a countdown's
 _Start/Stop_ with the time left on it, _−1 min_, _+1 min_, _Set_ (a duration, or a time of day in
 this computer's time zone, as options of the action) and _Reset_, a switch, one button for every
-prepared note and _Clear all_, and one button for every image of Presenter's images, wherever it
-sits, and _None_. A text's prepared lines have no button; use the _Presenter: Show Prepared Line_
+prepared notice and _Clear all_, and one button for every image of Presenter's images, wherever it
+sits, and _None_. Each is listed by its field's name, so two fields of one kind stay apart. A text's prepared lines have no button; use the _Presenter: Show Prepared Line_
 and _Presenter: Step Prepared Line_ actions. The _Presenter:_ actions cover everything CrewLAN offers
 a connection; the display, layout, field, image and style are chosen from lists.
 

@@ -384,7 +384,7 @@ function fieldPresets(
 				...(field.presets ?? []).map((preset, number) =>
 					operating(
 						`${base}_note_${String(number)}`,
-						name(`Note: ${preset.text}`),
+						name(`${field.name}: ${preset.text}`),
 						idle(preset.text),
 						[],
 						act('presenter_show_note', { ...own, text: preset.text, style: preset.style, seconds: 0, replace: false }),

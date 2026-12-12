@@ -409,9 +409,9 @@ export interface IntegrationSnapshot {
 export interface PresenterField {
 	name: string
 	kind: string
-	/** A notes field's styles. */
+	/** A notices field's styles (`kind` `notes`). */
 	styles?: Array<{ id: string; name: string }>
-	/** A notes field's prepared notes. */
+	/** A notices field's prepared notices. */
 	presets?: Array<{ text: string; style: string }>
 }
 

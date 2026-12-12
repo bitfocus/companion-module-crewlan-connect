@@ -8,7 +8,13 @@ import type { CrewLanState, PresenterDisplay, PresenterHold, PresenterLayout } f
  * wire names, the pure reading of a display, and the table the actions are built from.
  */
 
-/** The wire ids of Presenter's requests, each sent only while the offer holds it (`CrewLanV2Client.ask`). */
+/**
+ * The wire ids of Presenter's requests, each sent only while the offer holds it (`CrewLanV2Client.ask`).
+ *
+ * What CrewLAN shows as _Notices_ is `notes` on the wire, with `showNote`, `clearNote`, `clearNotes` and
+ * `noteId`: `/api/v2` never renames. The module's own ids follow the wire, so a placed key stays valid;
+ * every text a person reads says notice. CrewLAN's app _Notes_ is something else and not in this module.
+ */
 export const presenterRequests = {
 	beginOperating: 'presenter.command.beginOperating',
 	endOperating: 'presenter.command.endOperating',
@@ -357,8 +363,8 @@ export const presenterActs = {
 		body: (options) => ({ by: stepOf(options) }),
 	},
 	presenter_show_note: {
-		name: 'Presenter: Show Note',
-		description: "Shows a note in a layout's notes field.",
+		name: 'Presenter: Show Notice',
+		description: "Shows a notice in a layout's notices field.",
 		wireId: presenterRequests.showNote,
 		fieldKind: 'notes',
 		extra: [
@@ -386,7 +392,7 @@ export const presenterActs = {
 			{
 				id: 'replace',
 				type: 'checkbox',
-				label: 'Replace the notes up',
+				label: 'Replace the notices up',
 				default: false,
 			} as unknown as CompanionInputFieldBase,
 		],
@@ -403,16 +409,16 @@ export const presenterActs = {
 		},
 	},
 	presenter_clear_note: {
-		name: 'Presenter: Clear Note',
-		description: 'Clears one note shown, by its identifier.',
+		name: 'Presenter: Clear Notice',
+		description: 'Clears one notice shown, by its identifier.',
 		wireId: presenterRequests.clearNote,
 		fieldKind: 'notes',
-		extra: [{ id: 'noteId', type: 'textinput', label: 'Note id', default: '' } as unknown as CompanionInputFieldBase],
+		extra: [{ id: 'noteId', type: 'textinput', label: 'Notice id', default: '' } as unknown as CompanionInputFieldBase],
 		body: (options) => ({ noteId: String(options.noteId ?? '') }),
 	},
 	presenter_clear_notes: {
-		name: 'Presenter: Clear All Notes',
-		description: "Clears every note of a layout's notes field.",
+		name: 'Presenter: Clear All Notices',
+		description: "Clears every notice of a layout's notices field.",
 		wireId: presenterRequests.clearNotes,
 		fieldKind: 'notes',
 	},
