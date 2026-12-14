@@ -1,6 +1,6 @@
 {
 	"name": "companion-module-crewlan-connect",
-	"version": "2.4.0",
+	"version": "2.4.1",
 	"main": "dist/main.js",
 	"type": "module",
 	"scripts": {
@@ -28,7 +28,7 @@
 		"@companion-module/base": "~2.0.4"
 	},
 	"devDependencies": {
-		"@companion-module/tools": "^3.1.0",
+		"@companion-module/tools": "^3.2.2",
 		"@types/node": "^22.19.17",
 		"eslint": "^10.2.0",
 		"husky": "^9.1.7",
