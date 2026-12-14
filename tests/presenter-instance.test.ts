@@ -25,6 +25,8 @@ interface Fake {
 	oldSnapshot: boolean
 	/** What the next `beginOperating` is refused with. */
 	refuseBegin: { holder: { entityId: string; since: string } | null } | null
+	/** The snapshot's participants. */
+	participants: object[]
 	event(wireId: string, payload: object): void
 	close(): Promise<void>
 }
@@ -68,6 +70,11 @@ async function startFake(): Promise<Fake> {
 		entity: { id: 'ent-1', kind: 'identity', displayIdentity: 'Desk' },
 		oldSnapshot: false,
 		refuseBegin: null,
+		participants: [
+			{ id: 'ent-1', displayIdentity: 'Desk' },
+			{ id: 'ent-ben', displayIdentity: 'Ben' },
+			{ id: 'ent-cara', displayIdentity: 'Cara' },
+		],
 		event: (wireId, payload) =>
 			stream?.write(
 				`data: ${JSON.stringify({ id: 'evt', wireId, occurredAt: new Date().toISOString(), payload })}\n\n`,
@@ -121,11 +128,7 @@ async function startFake(): Promise<Fake> {
 					data: {
 						workspace: { id: 'wsp-1', name: 'Show' },
 						entity: fake.entity,
-						participants: [
-							{ id: 'ent-1', displayIdentity: 'Desk' },
-							{ id: 'ent-ben', displayIdentity: 'Ben' },
-							{ id: 'ent-cara', displayIdentity: 'Cara' },
-						],
+						participants: fake.participants,
 						statuses: { statuses: [], entities: [] },
 						macros: [],
 						...(fake.oldSnapshot ? {} : { displays: [listed()], layouts }),
@@ -393,6 +396,74 @@ describe('Presenter keys against a Workspace serving /api/v2', () => {
 			await press(host, 'presenter_control', { displayId })
 			assert.deepEqual(sent(fake, wire.beginOperating).at(-1), { displayId, takeOver: { entityId: 'ent-ben', since } })
 			assert.equal(host.variables[key], 'You')
+		} finally {
+			await stop()
+		}
+	})
+
+	it('names an operator who joined after the snapshot by reading it again, once, and asks to take from them', async () => {
+		const { fake, host, stop } = await connect()
+
+		try {
+			const snapshots = () => fake.requests.filter((request) => request.path === '/api/v2/snapshot').length
+			const key = `display_${'a'.repeat(32)}_control`
+			const operator = `display_${'a'.repeat(32)}_operator`
+			const before = snapshots()
+
+			fake.participants = [...fake.participants, { id: 'ent-dana', displayIdentity: 'Dana' }]
+			fake.display.operator = { entityId: 'ent-dana', since }
+			fake.event('presenter.event.operatorChanged', { displayId, operator: fake.display.operator })
+			await waitFor(() => host.variables[key] === 'Dana', 'the new operator to be named')
+			assert.equal(host.variables[operator], 'Dana')
+			await press(host, 'presenter_control', { displayId })
+			assert.equal(host.variables[key], 'Take from Dana?')
+			assert.equal(snapshots(), before + 1)
+		} finally {
+			await stop()
+		}
+	})
+
+	it('names a new holder who joined after the snapshot when they refuse a take-over', async () => {
+		const { fake, host, stop } = await connect()
+
+		try {
+			const key = `display_${'a'.repeat(32)}_control`
+
+			fake.display.operator = { entityId: 'ent-ben', since }
+			fake.event('presenter.event.operatorChanged', { displayId, operator: fake.display.operator })
+			await waitFor(() => host.variables[key] === 'Ben', 'Ben to hold the display')
+			await press(host, 'presenter_control', { displayId })
+			fake.participants = [...fake.participants, { id: 'ent-dana', displayIdentity: 'Dana' }]
+			fake.refuseBegin = { holder: { entityId: 'ent-dana', since: '2026-12-09T19:05:00.000Z' } }
+			await press(host, 'presenter_control', { displayId })
+			await waitFor(() => host.variables[key] === 'Take from Dana?', 'the question to name the new holder')
+		} finally {
+			await stop()
+		}
+	})
+
+	it('asks once for an operator CrewLAN does not name, and shows Another', async () => {
+		const { fake, host, stop } = await connect()
+
+		try {
+			const snapshots = () => fake.requests.filter((request) => request.path === '/api/v2/snapshot').length
+			const key = `display_${'a'.repeat(32)}_control`
+			const before = snapshots()
+			const told = async () => {
+				const reads = sent(fake, wire.getDisplay).length
+				fake.event('presenter.event.operatorChanged', { displayId, operator: fake.display.operator })
+				await waitFor(() => sent(fake, wire.getDisplay).length > reads, 'the display to be read again')
+			}
+
+			fake.display.operator = { entityId: 'ent-gone', since }
+			await told()
+			await waitFor(() => host.variables[key] === 'Another', 'the unnamed operator')
+			await waitFor(() => snapshots() === before + 1, 'the names to be read again')
+			await told()
+			await told()
+			await sleep(200)
+			assert.equal(snapshots(), before + 1)
+			assert.equal(host.variables[key], 'Another')
 		} finally {
 			await stop()
 		}

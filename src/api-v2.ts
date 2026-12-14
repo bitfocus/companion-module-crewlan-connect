@@ -355,7 +355,7 @@ export interface IntegrationState {
 	entityId: string
 	workspace: PublicWorkspaceDto
 	entity: PublicEntityDto
-	/** `identity` or `indicator`; null from a CrewLAN whose snapshot does not say. */
+	/** `identity`, `indicator` or `workspace`; null from a CrewLAN whose snapshot does not say. */
 	targetKind: string | null
 	/** Whether the target attends now; null from a CrewLAN whose snapshot does not say. */
 	attends: boolean | null
@@ -541,7 +541,7 @@ export class CrewLanV2Client {
 		}
 	}
 
-	/** The participants' names by id, as the last snapshot says. */
+	/** The participants' names by id, as the snapshot last read says. */
 	participantNames(): Record<string, string> {
 		return Object.fromEntries(this.participants)
 	}
@@ -726,11 +726,14 @@ export class CrewLanV2Client {
 		return display
 	}
 
-	/** The partner of the last controls read's direct call, when the snapshot did not hold their name. */
-	unnamedCallers(): string[] {
-		const partnerId = this.controls?.directCall?.partnerId
+	/** The direct call's partner and whoever controls a display, as last read, where the snapshot did not hold their names. */
+	unnamedParticipants(): string[] {
+		const ids = [
+			this.controls?.directCall?.partnerId,
+			...(this.presenter?.displays ?? []).map((display) => display.operator?.entityId),
+		]
 
-		return partnerId === undefined || this.participants.has(partnerId) ? [] : [partnerId]
+		return [...new Set(ids)].filter((id): id is string => id !== undefined && !this.participants.has(id))
 	}
 
 	/** Reads the snapshot again for the participants' names alone: a participant created after it. */

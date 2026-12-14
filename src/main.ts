@@ -429,8 +429,8 @@ export class ModuleInstance extends InstanceBase<ModuleSchema> {
 	 * do not change when CrewLAN reconnects.
 	 */
 	private placedRequests = new Map<string, Map<string, readonly string[]>>()
-	/** The caller ids whose names the snapshot was read again for, each asked once per connection. */
-	private callerNamesAsked = new Set<string>()
+	/** The participant ids whose names the snapshot was read again for, each asked once per connection. */
+	private participantNamesAsked = new Set<string>()
 	private reconnectTimer: NodeJS.Timeout | null = null
 	private reconnectAttempt = 0
 	private streamRestartTimer: NodeJS.Timeout | null = null
@@ -1178,7 +1178,7 @@ export class ModuleInstance extends InstanceBase<ModuleSchema> {
 			// A connection that has not read its snapshot yet counts its Entity as present.
 			this.ownerAbsence = null
 			this.attendance = null
-			this.callerNamesAsked.clear()
+			this.participantNamesAsked.clear()
 			this.updateState({
 				api: description === null ? 'v1' : 'v2',
 				ownerPresent: true,
@@ -1927,18 +1927,19 @@ export class ModuleInstance extends InstanceBase<ModuleSchema> {
 	}
 
 	/**
-	 * Names come from the snapshot's participants, so a caller who joined after it shows by id: the
-	 * snapshot is read again once per such id, and the intercom rebuilt with the name.
+	 * Names come from the snapshot's participants, so a caller who joined after it shows by id and a
+	 * display's operator as *Another*: the snapshot is read again once per such id, and the intercom
+	 * rebuilt with the names.
 	 */
-	private nameNewCallers(api: CrewLanV2Client): void {
-		const unasked = api.unnamedCallers().filter((id) => !this.callerNamesAsked.has(id))
+	private nameNewParticipants(api: CrewLanV2Client): void {
+		const unasked = api.unnamedParticipants().filter((id) => !this.participantNamesAsked.has(id))
 
 		if (unasked.length === 0) {
 			return
 		}
 
 		for (const id of unasked) {
-			this.callerNamesAsked.add(id)
+			this.participantNamesAsked.add(id)
 		}
 
 		const generation = this.generation
@@ -1946,7 +1947,7 @@ export class ModuleInstance extends InstanceBase<ModuleSchema> {
 		void api.readParticipants(this.requestOptions()).then(
 			() => {
 				if (generation === this.generation && this.state.connected) {
-					this.updateState({ intercom: api.intercomState() })
+					this.updateState({ participants: api.participantNames(), intercom: api.intercomState() })
 				}
 			},
 			(error: unknown) => {
@@ -2100,7 +2101,7 @@ export class ModuleInstance extends InstanceBase<ModuleSchema> {
 		}
 
 		if (this.api instanceof CrewLanV2Client && next === controls) {
-			this.nameNewCallers(this.api)
+			this.nameNewParticipants(this.api)
 		}
 
 		if (
@@ -2561,6 +2562,7 @@ export class ModuleInstance extends InstanceBase<ModuleSchema> {
 		this.lastLocalWriteAt = Date.now()
 		this.notePresent()
 		this.updateState({ presenter: api.presenterState(), lastError: '' })
+		this.nameNewParticipants(api)
 	}
 
 	/**
@@ -2658,6 +2660,7 @@ export class ModuleInstance extends InstanceBase<ModuleSchema> {
 		const presenter = api.presenterState()
 
 		this.updateState({ presenter })
+		this.nameNewParticipants(api)
 
 		const display = presenter?.displays.find((candidate) => candidate.id === displayId)
 
@@ -2772,6 +2775,7 @@ export class ModuleInstance extends InstanceBase<ModuleSchema> {
 
 			if (generation === this.generation && this.state.connected) {
 				this.updateState({ presenter })
+				this.nameNewParticipants(api)
 			}
 		} catch (error) {
 			if (!isAbortError(error)) {
