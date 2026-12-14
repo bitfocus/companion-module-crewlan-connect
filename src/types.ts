@@ -224,9 +224,9 @@ export interface CrewLanState {
 	/** What `/api/v2` says of the intercom beyond the one talk and mute; null over v1 or before the first read. */
 	intercom: IntercomState | null
 	/**
-	 * What the connection's target is, as the `/api/v2` snapshot says: `identity`, a participant, or
-	 * `indicator`, a status indicator; null over v1, before the first snapshot, or from a CrewLAN
-	 * whose snapshot does not say.
+	 * What the connection's target is, as the `/api/v2` snapshot says: `identity`, a participant,
+	 * `indicator`, a status indicator, or `workspace`; null over v1, before the first snapshot, or
+	 * from a CrewLAN whose snapshot does not say.
 	 */
 	targetKind: string | null
 	/**

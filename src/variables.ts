@@ -126,7 +126,7 @@ export function UpdateVariableDefinitions(self: ModuleInstance): void {
 		input_muted: { name: 'Input muted' },
 		intercom_ringing_caller: { name: 'Direct: who rings' },
 		intercom_call_partner: { name: 'Direct: who the call is with, or whom your own call rings' },
-		target_kind: { name: 'What the connection acts for: identity or indicator (v2 only)' },
+		target_kind: { name: 'What the connection acts for: identity, indicator or workspace (v2 only)' },
 	})
 }
 

@@ -1,11 +1,12 @@
 # CrewLAN Connect
 
 This module connects Companion to one CrewLAN connection through its CrewLAN Connect token. The
-connection acts for an entity, or for a status indicator. For an entity it can set the entity's
-status, set the status indicators CrewLAN lets it set, dismiss its alerts, run and stop the
-workspace macros, and drive its Intercom: Global Talk, the Output and Input mutes, a Talk and a Mute
-for every group the entity is in, and answering, talking in and hanging up a direct call. For a
-status indicator it sets that indicator's status.
+connection acts for an entity, for a status indicator or for the Workspace. For an entity it can set
+the entity's status, set the status indicators CrewLAN lets it set, dismiss its alerts, run and stop
+the workspace macros, and drive its Intercom: Global Talk, the Output and Input mutes, a Talk and a
+Mute for every group the entity is in, and answering, talking in and hanging up a direct call. For a
+status indicator it sets that indicator's status. For the Workspace it runs and stops the public
+macros and operates Presenter's displays.
 
 Audio stays in CrewLAN. Companion only controls the Intercom of the entity the token belongs to; it
 sends and receives no audio of its own.
@@ -18,13 +19,14 @@ Public API v1 otherwise. It asks `/api/v2` first on every connect, so nothing ha
 
 Over `/api/v2` the module offers what CrewLAN says the connection may do, and nothing else. CrewLAN
 tells it which requests it may make and which status indicators it may set, to which statuses, and
-tells it again the moment that changes: when the connection is given a status indicator as its
-target, when its access or a permission level changes, when an indicator gets another owner. An
-earlier CrewLAN, which does not tell it, is caught up at the module's next read: within 30 seconds,
-or the poll interval where you set it longer. A preset whose action CrewLAN does not offer is left out of the preset list, a button already placed
-from one turns grey, and a press on it sends nothing and logs, for example,
+tells it again the moment that changes: when the connection is given another target, when its access
+or a permission level changes, when an indicator gets another owner. An earlier CrewLAN, which does
+not tell it, is caught up at the module's next read: within 30 seconds, or the poll interval where
+you set it longer. A preset whose action CrewLAN does not offer is left out of the preset list, a
+button already placed from one turns grey, and a press on it sends nothing and logs, for example,
 `Talk: CrewLAN does not offer this connection intercom.command.setControls now, so nothing was sent.`
-The `target_kind` variable says what the connection acts for: `identity`, an entity, or `indicator`.
+The `target_kind` variable says what the connection acts for: `identity`, an entity, `indicator` or
+`workspace`.
 
 Over the Public API v1 — a CrewLAN v1 workspace — the connection keeps statuses, macros, alerts and
 the one Global Talk and Output. Input, the groups, direct calls and stopping a macro need a
@@ -35,8 +37,8 @@ shows no call.
 ## Setup
 
 1. In CrewLAN, create a Bitfocus Companion connection for the entity you want to control. CrewLAN
-   can give the connection a status indicator as its target instead; the module then offers that
-   indicator's buttons alone.
+   can give the connection a status indicator or the Workspace as its target instead; the module
+   then offers that target's buttons alone.
 2. **Address** — the CrewLAN host including the port, for example `http://192.168.1.20:4848`. A
    path is kept, so CrewLAN can sit behind a reverse proxy; a trailing `/api` or `/api/v1` is
    removed for you, as are any credentials in the address.
@@ -60,24 +62,23 @@ interval if you set it longer than that.
 ## Using it
 
 **Offline at a glance.** Every ready-made button is dark grey with light grey text while the
-connection is not up — the connection is disabled in Companion, the workspace cannot be reached,
-the token is refused or paused — and while the entity is not present at a CrewLAN Client. CrewLAN
+connection is not up — the connection is disabled in Companion, the workspace cannot be reached, the
+token is refused or paused — and while the entity is not present at a CrewLAN Client. CrewLAN
 accepts a connection's presses only while its entity is present at a Client, and the connection
 stays up meanwhile. A press CrewLAN refuses for that reason greys the buttons at once. A CrewLAN
 whose `/api/v2` says whether the entity attends greys them within about a second of the entity's
-last Client closing, and brings them back within about a second of one attaching again; a
-connection acting for a status indicator is never greyed for this. On an earlier CrewLAN they turn
-grey within about 45 seconds after the entity's last Client closed: CrewLAN's 15-second grace, plus
-up to 30 seconds until the module's next read, or the poll interval where you set it longer, and
-return to their own look over `/api/v2` at any event from CrewLAN, the stream's resync after the
-entity returns included, an accepted press, an audio connection of the entity (seen within about a
-second) or a later status change; over the Public API v1 at an accepted press or a later status
-change. Companion's preset list shows each button in its own
-look. A Talk or Answer button is greyed the same way while it cannot work: while no CrewLAN Client
-of the entity has its audio open. _Direct: Answer_ is grey while nobody rings, and the direct
-call's Talk buttons while no call is active. A group's buttons grey once the entity is no longer in
-the group. Any button greys while CrewLAN does not offer this connection what one of its actions
-does.
+last Client closing, and brings them back within about a second of one attaching again; a connection
+acting for a status indicator or for the Workspace is never greyed for this. On an earlier CrewLAN
+they turn grey within about 45 seconds after the entity's last Client closed: CrewLAN's 15-second
+grace, plus up to 30 seconds until the module's next read, or the poll interval where you set it
+longer, and return to their own look over `/api/v2` at any event from CrewLAN, the stream's resync
+after the entity returns included, an accepted press, an audio connection of the entity (seen within
+about a second) or a later status change; over the Public API v1 at an accepted press or a later
+status change. Companion's preset list shows each button in its own look. A Talk or Answer button is
+greyed the same way while it cannot work: while no CrewLAN Client of the entity has its audio open.
+_Direct: Answer_ is grey while nobody rings, and the direct call's Talk buttons while no call is
+active. A group's buttons grey once the entity is no longer in the group. Any button greys while
+CrewLAN does not offer this connection what one of its actions does.
 
 The grey look lives in the presets: a preset's base style is the grey, and its feedbacks paint the
 ordinary look while the button can work. Only **Connection Ready**, **Group Talk Available**,
@@ -150,13 +151,13 @@ _You_ or the name of whoever controls it: a press takes control of a free displa
 you control; on another's it blinks _Take from Ben?_ for 3 seconds, and a second press within them
 takes control over, naming the one it asked about, so a display somebody else took meanwhile is
 never taken from them unasked. Every other button of a display is dimmed while the participant does
-not control it. A connection that acts for nobody, a free connection or one for a status indicator,
-has no _Control_ button, its buttons are never dimmed and each press is answered by CrewLAN as it is.
-The variables _live_, _preview_, _operator_ and _control_ of every display and the time left of each
-countdown (`mm:ss`) show it on any button, and the feedbacks **Display: Layout Is Live**, **Layout Is
-Next**, **Controlled By Me**, **Switch Is On** and **Countdown Is Running** light them. A CrewLAN
-that does not offer Presenter, an older one or Basic, has none of these buttons; a button CrewLAN
-offers in part is made for what it offers.
+not control it. A connection that acts for the Workspace or for a status indicator has no _Control_
+button, its buttons are never dimmed and each press is answered by CrewLAN as it is. The variables
+_live_, _preview_, _operator_ and _control_ of every display and the time left of each countdown
+(`mm:ss`) show it on any button, and the feedbacks **Display: Layout Is Live**, **Layout Is Next**,
+**Controlled By Me**, **Switch Is On** and **Countdown Is Running** light them. A CrewLAN that does
+not offer Presenter, an older one or Basic, has none of these buttons; a button CrewLAN offers in
+part is made for what it offers.
 
 **Intercom.** The _Intercom_ section starts with _Global Talk (push)_, which talks while it is held,
 and _Global Talk (latch)_, which talks until it is pressed again. Then the two mutes: _Output
@@ -230,9 +231,9 @@ refused because the entity is not present, never as a revoked token, and letting
 is still accepted.
 
 **A button is grey, but the entity is present.** CrewLAN does not let this connection do what the
-button does: the connection may have been given a status indicator as its target, its access may be
-read-only, or a permission level withholds it. A press logs which request CrewLAN does not offer.
-The button comes back by itself when CrewLAN offers it again.
+button does: the connection may have been given a status indicator or the Workspace as its target,
+its access may be read-only, or a permission level withholds it. A press logs which request CrewLAN
+does not offer. The button comes back by itself when CrewLAN offers it again.
 
 **The connection says "Bad configuration".** Either the connection is not filled in yet — the
 status line then names the setting, for example `Connection token is required.` — or CrewLAN
